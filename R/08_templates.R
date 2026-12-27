@@ -26,20 +26,20 @@ exam_guides <- list(
       "K 均值重复结果不同" = "报告标准化、类别数、种子、初始中心和随机起点数。相同数据与类别数下比较组内平方和，再看轮廓、各类人数和原尺度中心。",
       "有单例或离群省份" = "核对原始数据，保留全样本主结果，另排除该行重算。按成员对应各类，不能直接比较两次运行的类别编号。")),
   da = list("判别分析 · 第 7–39 页",
-    "有已知分组，需给新样品归类。分组缺失的完整行可待判。先看组序和协方差，再选主规则，按题意给先验和验证方式。",
+    "用已知分组的数据建立判别规则，再给组别未知的对象归类。先核对组别顺序和协方差假设，再按题意选择先验概率和验证方法。",
     c("两组或多组距离判别" = "比较到各组重心的马氏距离平方，最小者胜出。协方差齐时用合并阵，差异明显时考察各组阵。样本过少会使逐组估计不稳。",
       "Fisher 判别" = "投影方向使组间相对组内离差最大。报告判别轴、组重心与归类准则。两组中点和按样本量加权界值可能不同，多组需注明保留轴数。",
       "协方差齐性被拒绝" = "对照线性与二次判别的验证错判率。各组协方差不同时，二次 Bayes 还含对数行列式项，等先验也未必和逐组距离判别同解。",
       "先验由样本构成改成等概率" = "其余不变时，提高某组先验会提高其后验优势。逐项报告漏判和误判数的变化，并说明采用的阳性组。先验应与目标人群相符。",
-      "要评价错判" = "逐行读实际类别，逐列读预测类别。总错判率以全部获判例为分母，漏判率以获得明确分类的实际阳性数为分母。回代偏乐观，优先引用留一或组外结果，另列未决与失败数。",
+      "要评价错判" = "逐行读实际类别，逐列读预测类别。错判率的分母是已归类的总数，漏判率的分母是已归类的实际阳性数。回代偏乐观，优先引用留一或组外结果，另列未决与失败数。",
       "指定逐步判别" = "报告进出门槛、每步偏 F 和 Wilks Λ、保留指标及验证结果。若全样本先筛选后留一，误差仍可能偏乐观，选每折重筛可核对。",
-      "筛查先验从 1% 改成 50%" = "后验比等于似然比乘先验比。保持似然比不变，先验比从 1/99 增至 1，后验比扩大 99 倍。后验概率的倍数还取决于样品本身，不能直接写成 99 倍。",
+      "筛查先验从 1% 改成 50%" = "后验比等于似然比乘先验比。保持似然比不变，先验比从 1/99 增至 1，后验比扩大 99 倍。后验概率的变化幅度取决于该组观测值的似然比。",
       "五项压成一条 Fisher 轴" = "两类均值之差只张成一个判别方向。其余方向仍可保留组内变异。两类协方差相等且服从正态时，这一投影保留线性判别所需信息，协方差不同时可能漏掉散布差异。",
       "第 36 页 WDBC 练习" = "先用默认三指标，比较两种模型、先验及漏判数。再选全部 30 项并开启逐步法，比较相同考核方式的结果。M 为阳性。")),
   classify = list("判别分析 · 第 38 页预告的补充练习",
     "分类指标可按条件概率归类。二组结局还可以拟合 Logistic 回归，选定阳性组和概率界值。",
     c("出现频数为零" = "检查训练集中是否缺少某水平，明确是否加平滑常数。所有组都无法给出有效分数时保留未决。",
-      "改变阳性界值" = "在同一批样品中降低界值，判阳性的人数不会减少。按混淆矩阵分别比较两类错误。",
+      "改变阳性界值" = "对同一批数据降低判别界值，判为阳性的数量只会增加或保持不变。按混淆矩阵分别比较两类错误。",
       "完全分离" = "某指标组合能完全区分两组时，常规极大似然估计可能发散。检查列联表及收敛，不依据极大系数的 Wald 检验直接下结论。")),
   hw1 = list("多重线性回归 · 模型解释、筛选与预测",
     "结局选连续变量。填写一组自变量取值可同时得到总体均值置信区间和个体预测区间。",
@@ -93,6 +93,7 @@ exam_da_equations <- function(res) {
   tab <- res$tables
   lda <- tab$LDA判别函数
   if (is.null(lda)) return(character())
+  group_name <- function(x) res$meta$group_labels[as.character(x)]
   labels <- res$meta$vars
   transformed <- labels %in% res$meta$transform_vars
   if (any(transformed)) {
@@ -104,7 +105,7 @@ exam_da_equations <- function(res) {
   w <- tab$两组距离差函数
   if (!is.null(w)) {
     parts["合并协方差的距离判别"] <- sprintf("记 W 为两组马氏距离平方之差的一半。W = %s。W < 0 判为 %s，W > 0 判为 %s。",
-       exam_equation(w[[1]], unlist(w[-1]), labels), lda[[1]][1], lda[[1]][2])
+       exam_equation(w[[1]], unlist(w[-1]), labels), group_name(lda[[1]][1]), group_name(lda[[1]][2]))
   }
   fisher <- tab$典则系数与结构相关
   if (!is.null(fisher)) {
@@ -116,12 +117,12 @@ exam_da_equations <- function(res) {
     centres <- tab$典则重心及判界
     if (nrow(centres) == 2L) {
       parts["Fisher 判界"] <- sprintf("两组重心为 %.5g 和 %.5g。LD1 低于 %.5g 判为 %s，高于该值判为 %s。",
-        centres$LD1[1], centres$LD1[2], centres$实际分界[1], centres$分组[1], centres$分组[2])
+        centres$LD1[1], centres$LD1[2], centres$实际分界[1], group_name(centres$分组[1]), group_name(centres$分组[2]))
     }
   }
   lines <- vapply(seq_len(nrow(lda)), function(i) {
     rhs <- exam_equation(lda[[2]][i], unlist(lda[i, -(1:2)]), labels)
-    paste0(lda[[1]][i], " 组的线性判别分值 = ", rhs)
+    paste0(group_name(lda[[1]][i]), "的线性判别分值 = ", rhs)
   }, character(1))
   parts["LDA 判别函数（含先验）"] <- paste(lines, collapse = "\n")
   qda <- tab$QDA常数与一次项
@@ -130,7 +131,7 @@ exam_da_equations <- function(res) {
       " 排列的列向量。各组分值为常数与一次项之和加上 xᵀAx，A 取统计表「QDA二次型矩阵」中该组的矩阵。")
     terms <- vapply(seq_len(nrow(qda)), function(i) {
       rhs <- exam_equation(qda[[2]][i], unlist(qda[i, -(1:2)]), labels)
-      paste0(qda[[1]][i], " 组的常数与一次项之和 = ", rhs)
+      paste0(group_name(qda[[1]][i]), "的常数与一次项之和 = ", rhs)
     }, character(1))
     parts["QDA 常数与一次项"] <- paste(terms, collapse = "\n")
   }
@@ -166,27 +167,27 @@ exam_fragments <- function(res) {
     parts["贡献率加权公式"] <- paste0("按所保留主成分的贡献率归一加权，综合分 = ", formula, "。")
   }
   if (!is.null(tab$分类结果)) {
-    groups <- split(tab$分类结果$对象, tab$分类结果$类别)
+    groups <- split(res$meta$references, tab$分类结果$类别)
     members <- vapply(names(groups), function(g) {
       labels <- groups[[g]]
       blocks <- split(labels, ceiling(seq_along(labels) / 15L))
-      chunks <- vapply(blocks, paste, collapse = "、", FUN.VALUE = character(1))
+      chunks <- vapply(blocks, exam_ref_list, character(1))
       rest <- sprintf("\n第 %s 类（续）", g)
-      sprintf("第 %s 类（%d 个）包括%s。", g, length(labels), paste(chunks, collapse = rest))
+      sprintf("第 %s 类（%s）包括%s。", g, exam_count(length(labels), res$meta$subject, full = FALSE), paste(chunks, collapse = rest))
     }, character(1))
     parts["各类成员名单"] <- paste(members, collapse = "\n")
   }
   if (!is.null(tab$指定样品距离)) {
     pair <- tab$指定样品距离
-    parts["指定两例的距离"] <- sprintf("%s 和 %s 的%s为 %.5g，距离平方为 %.5g。",
-      pair$样品一, pair$样品二, pair$度量, pair$距离, pair$距离平方)
+    parts["指定对象间的距离"] <- sprintf("%s与%s之间的%s为 %.5g，距离平方为 %.5g。",
+      res$meta$pair_refs[1], res$meta$pair_refs[2], pair$度量, pair$距离, pair$距离平方)
   }
   if (res$module == "da") parts <- c(parts, exam_da_equations(res))
   if (!is.null(tab$各法考核)) {
     for (kind in unique(tab$各法考核$考核)) {
       rows <- tab$各法考核[tab$各法考核$考核 == kind, ]
       lines <- vapply(seq_len(nrow(rows)), function(i) {
-        paste0(rows$方法[i], "，", .da_rate_sentence(rows[i, ]))
+        paste0(rows$方法[i], "，", .da_rate_sentence(rows[i, ], res$meta$subject))
       }, character(1))
       parts[paste(kind, "各判别规则逐项比较")] <- paste(lines, collapse = "\n")
     }
@@ -204,19 +205,21 @@ exam_fragments <- function(res) {
   }
   if (!is.null(tab$待判样品结果)) {
     cases <- tab$个案判别
-    cases <- cases[cases$用途 == "待判", ]
-    parts["待判样品逐例结论"] <- paste0("样品 ", cases$编号, " 的判别结果为 ",
-      ifelse(is.na(cases$判定), "无法估计", cases$判定), "。", collapse = "\n")
+    pending <- which(cases$用途 == "待判")
+    lines <- vapply(pending, function(i) {
+      .da_pending_text(res$meta$references[i], cases$判定[i], res$meta$group_labels, res$meta$subject)
+    }, character(1))
+    parts["待判样品逐例结论"] <- paste(lines, collapse = "\n")
   }
   if (!is.null(tab$Logistic回归) && isTRUE(res$meta$stable)) {
     b <- stats::coef(res$models$fit)
-    parts["Logistic 方程"] <- sprintf("令 p 为判为 %s 组的预测概率，ln[p/(1−p)] = %s。",
-      res$meta$positive, exam_equation(b[1], b[-1]))
+    parts["Logistic 方程"] <- sprintf("令 p 为属于%s的预测概率，ln[p/(1−p)] = %s。",
+      res$meta$group_labels[res$meta$positive], exam_equation(b[1], b[-1]))
   }
   if (!is.null(tab$组别权重)) {
     weights <- tab$组别权重
     parts["各组权重"] <- paste0("各组计算权重为",
-      paste(sprintf("%s 组 %.4f", weights$组别, weights$权重), collapse = "、"), "。")
+      paste(sprintf("%s %.4f", res$meta$group_labels[as.character(weights$组别)], weights$权重), collapse = "、"), "。")
   }
   if (res$module %in% c("hw1", "hw2")) {
     fit <- if (res$module == "hw1") res$models$full else res$models$ols

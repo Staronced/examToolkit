@@ -82,9 +82,17 @@ read_exam_data <- function(path, sheet = 1, drop_unnamed_index = TRUE,
   names(df) <- make.unique(nms)
   # 仅为课程内置六科数据补入两份课件口径一致的前五个科目。
   filepath <- normalizePath(path, winslash = "/")
+  if (endsWith(dirname(filepath), "/examples/multivariate")) {
+    attr(df, "exam_subject") <- switch(basename(filepath),
+      "six.csv" = , "students.csv" = , "hs.csv" = "学生",
+      "grip.csv" = , "gastric_cancer.csv" = , "datasetB.csv" = "受试者",
+      "ex1.csv" = "民族", "provinces.csv" = "地区",
+      "iris.csv" = "鸢尾花", "wdbc.csv" = "病例", NULL)
+  }
   if (endsWith(filepath, "/examples/multivariate/six.csv") &&
       identical(names(df), paste0("V", 1:6))) {
     original_labels <- c(V1 = "数学", V2 = "物理", V3 = "化学", V4 = "语文", V5 = "英语", V6 = "")
+    attr(df, "exam_course_labels") <- list(pca = c(V6 = "信息技术"), fa = c(V6 = "政治"))
   }
   if (endsWith(filepath, "/examples/multivariate/hs.csv")) {
     # 按因子课件中列出的测验领域。载荷确定后才决定能否据此命名。
@@ -147,4 +155,93 @@ exam_literal <- function(x) {
 mv_call_code <- function(fun, args) {
   call <- as.call(c(list(as.name(fun), data = as.name("df")), args))
   paste0("res <- ", exam_literal(call), "\nwriteLines(res$report_text)\nnames(res$tables)\n# exam_view(res)  # 在 R 控制台按序号查看结果")
+}
+
+# 用题目的观察单位组织答案。显式指定优先，只凭编号、序号或普通数值列不推断对象。
+.exam_units <- data.frame(
+  subject = c("记录", "学生", "受访者", "受试者", "患者", "病例", "鸢尾花", "地区", "民族", "监测日", "企业", "学校", "指标", "变量"),
+  full = c("条记录", "名学生", "名受访者", "名受试者", "名患者", "例", "朵鸢尾花", "个地区", "个民族", "个监测日", "家企业", "所学校", "项指标", "个变量"),
+  short = c("条", "人", "人", "人", "例", "例", "朵", "个", "个", "天", "家", "所", "项", "个")
+)
+
+exam_grade_fields <- function(fields) {
+  subjects <- c("数学", "语文", "英语", "化学", "物理", "生物", "历史", "地理", "信息技术", "政治", "音乐", "美术", "math", "chinese", "english")
+  sub("成绩$", "", tolower(fields)) %in% subjects
+}
+
+exam_subject <- function(data) {
+  subject <- attr(data, "exam_subject", exact = TRUE)
+  if (length(subject) == 1L && subject %in% .exam_units$subject) return(subject)
+  fields <- unique(tolower(c(names(data), attr(data, "exam_labels"))))
+  groups <- names(attr(data, "exam_values")[["group"]])
+  if ("心梗组" %in% groups) return("病例")
+  if (all(c("day", "i_tsp", "i_nox") %in% fields)) return("监测日")
+  if (any(fields %in% c("学号", "学生姓名", "学生编号", "student_id", "studentid"))) return("学生")
+  if (any(fields %in% c("病历号", "患者编号", "patient_id", "patientid"))) return("患者")
+  if (any(fields %in% c("受访者编号", "问卷编号", "respondent_id"))) return("受访者")
+  if (any(fields %in% c("受试者编号", "subject_id"))) return("受试者")
+  if (all(c("sepal.length", "petal.width", "species") %in% fields)) return("鸢尾花")
+  if (sum(exam_grade_fields(fields)) >= 2L) return("学生")
+  for (unit in c("地区", "民族", "企业", "学校")) {
+    column <- intersect(names(data), c(unit, paste0(unit, "名称"), if (unit == "地区") c("省份", "城市")))
+    if (length(column) && !anyDuplicated(data[[column[1]]])) return(unit)
+  }
+  "记录"
+}
+
+# full 用于交代分析对象。分组规模和错判数只需量词。
+exam_count <- function(n, subject, full = TRUE) {
+  i <- match(subject, .exam_units$subject, nomatch = 1L)
+  label <- if (full) .exam_units$full[i] else .exam_units$short[i]
+  paste(n, label)
+}
+
+# 筛行后，表格用原始行号标识对象，拟合和回填仍按分析数据中的位置进行。
+exam_file_rows <- function(data) {
+  rows <- attr(data, "exam_file_rows", exact = TRUE)
+  if (length(rows) == nrow(data)) rows else seq_len(nrow(data))
+}
+
+# 行号来自导入时的数据，不将行号解释为学号、名次或其他真实编号。
+# 有重复或缺失标识时保留行号，以便与原表逐行核对。
+exam_ref <- function(data, id_col = NULL, rows = seq_len(nrow(data))) {
+  unit <- exam_subject(data)
+  original <- exam_file_rows(data)
+  suffix <- if (unit == "记录") "" else paste0("的", unit)
+  ref <- paste0("第 ", original, " 行", suffix)
+  if (!length(id_col) || !nzchar(id_col)) return(ref[rows])
+
+  ids <- trimws(as.character(data[[id_col]]))
+  valid <- !is.na(ids) & nzchar(ids)
+  duplicated_id <- duplicated(ids) | duplicated(ids, fromLast = TRUE)
+  label <- tolower(id_col)
+  named <- label %in% c("姓名", "学生姓名", "名称", "地区", "地区名称", "省份", "城市", "民族",
+                        "企业", "企业名称", "学校", "学校名称", "name")
+  if (named) {
+    value <- ids
+  } else if (label %in% c("day", "日期", "监测日") && unit == "监测日") {
+    value <- if (label == "day") paste0("监测日编号 ", ids) else ids
+  } else {
+    key <- if (label %in% c("学号", "student_id", "studentid")) "学号" else "编号"
+    value <- paste0(key, "为 ", ids, " 的", unit)
+  }
+  ambiguous <- valid & duplicated_id
+  value[ambiguous] <- paste0(value[ambiguous], "（第 ", original[ambiguous], " 行）")
+  ref[valid] <- value[valid]
+  ref[rows]
+}
+
+# 一并列出多名对象时，合并相同的标识类型和称呼，保留重名时的行号。
+exam_ref_list <- function(refs) {
+  if (length(refs) > 1L) {
+    pattern <- "^(第 |学号为 |编号为 )([^ ]+)( 行.*| 的.+)$"
+    matches <- regmatches(refs, regexec(pattern, refs))
+    if (all(lengths(matches) == 4L)) {
+      parts <- do.call(rbind, matches)
+      if (length(unique(parts[, 2])) == 1L && length(unique(parts[, 4])) == 1L) {
+        return(paste0(parts[1, 2], paste(parts[, 3], collapse = "、"), parts[1, 4]))
+      }
+    }
+  }
+  paste(refs, collapse = "、")
 }

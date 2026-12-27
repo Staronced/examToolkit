@@ -12,7 +12,7 @@ exam_samples <- c(
   "左右手握力 · 二维主轴" = "multivariate/grip.csv",
   "小学生 · 综合评价" = "multivariate/students.csv",
   "血糖 · 主成分回归与岭回归" = "multivariate/datasetB.csv",
-  "六个民族 · 样品聚类" = "multivariate/ex1.csv",
+  "六个民族 · Q 型聚类" = "multivariate/ex1.csv",
   "人体指标相关阵 · 变量聚类" = "multivariate/ex2_corr.csv",
   "31 省卫生服务 · 聚类" = "multivariate/provinces.csv",
   "胃癌 · 两组判别" = "multivariate/gastric_cancer.csv",
@@ -75,7 +75,9 @@ exam_roles <- function(df, module) {
     found <- fields[match(tolower(names), tolower(fields), nomatch = 0L)]
     if (length(found)) found[1] else fallback
   }
-  id <- first_match(c("id", "patient_id", "seqn", "编号", "地区", "民族", "day"))
+  identifiers <- c("学号", "学生编号", "student_id", "studentid", "患者编号", "病历号", "patient_id",
+                   "受试者编号", "subject_id", "受访者编号", "问卷编号", "respondent_id", "id", "seqn", "编号")
+  id <- first_match(c(identifiers, "姓名", "学生姓名", "name", "地区", "地区名称", "民族", "省份", "城市", "企业名称", "day"))
   if (!nzchar(id) && nrow(df) + 1L == ncol(df) &&
       setequal(df[[1]], fields[-1])) id <- fields[1]
   group <- first_match(c("group", "g", "diagnosis", "species", "class", "类别", "分组", "组别", "ov"))
@@ -87,7 +89,8 @@ exam_roles <- function(df, module) {
     candidates <- setdiff(fields[counts >= 2 & counts <= 8], id)
     if (length(candidates)) group <- tail(candidates, 1L)
   }
-  vars <- setdiff(numeric_cols, c(id, group, "group_label"))
+  id_fields <- fields[tolower(fields) %in% identifiers]
+  vars <- setdiff(numeric_cols, c(id, id_fields, group, "group_label"))
   if (all(paste0("x", 1:9) %in% fields) && "school" %in% fields) vars <- paste0("x", 1:9)
   if (all(c("bmi", "waist", "age", "glu") %in% fields)) vars <- c("bmi", "waist", "age")
   if (all(c("EC", "EK", "EZ", "EI", "AI", "EX", "ECX") %in% fields)) vars <- c("EC", "EK", "EZ")
@@ -226,6 +229,9 @@ exam_augment <- function(data, res, retained = seq_len(nrow(data))) {
   attr(ans, "exam_labels") <- attr(data, "exam_labels")
   attr(ans, "exam_values") <- attr(data, "exam_values")
   attr(ans, "exam_domains") <- attr(data, "exam_domains")
+  attr(ans, "exam_course_labels") <- attr(data, "exam_course_labels")
+  attr(ans, "exam_subject") <- attr(data, "exam_subject")
+  attr(ans, "exam_file_rows") <- attr(data, "exam_file_rows")
   ans
 }
 
@@ -245,7 +251,10 @@ exam_script <- function(steps, options, source, sample) {
     step <- steps[[i]]
     if (length(step$excluded)) {
       lines <- c(lines, "before <- df", paste0("keep <- setdiff(seq_len(nrow(df)), ", exam_literal(step$excluded), ")"),
-                 "df <- before[keep, , drop = FALSE]")
+                 "df <- before[keep, , drop = FALSE]", 'attr(df, "exam_file_rows") <- keep')
+    }
+    if (length(step$subject)) {
+      lines <- c(lines, paste0('attr(df, "exam_subject") <- ', exam_literal(step$subject)))
     }
     lines <- c(lines, mv_call_code(step$spec$fun, step$spec$args))
     if (i < length(steps)) {

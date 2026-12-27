@@ -7,6 +7,12 @@
 ##   5. 连续变量切分为组 vs 连续形式的 AIC 比较
 ## ======================================================================
 
+# 样本量按模型实际采用的完整记录计算。
+.regression_sample <- function(n, total) {
+  if (n == total) return(sprintf("样本量为 %d。", n))
+  sprintf("剔除 %d 条有缺失值的记录后，有效样本量为 %d。", total - n, n)
+}
+
 .unbt <- function(v) gsub("`", "", v)
 
 .fit_terms <- function(y, terms, data) {
@@ -250,7 +256,7 @@ ttest_glm_equivalence <- function(data, y, g) {
               "—"),
     P_value = signif(c(vt$p.value, tt$p.value, tw$p.value, cf["Pr(>|t|)"], av[1, "Pr(>F)"]), 4),
     P_fmt = fmt_p(c(vt$p.value, tt$p.value, tw$p.value, cf["Pr(>|t|)"], av[1, "Pr(>F)"])),
-    Note = c(sprintf("%s / %s 两组方差之比", lv[1], lv[2]), paste("均值差", diff_lab), paste("均值差", diff_lab),
+    Note = c(sprintf("%s / %s 两组方差之比", lv[1], lv[2]), rep(sprintf("均值差（%s）", diff_lab), 2L),
              paste("系数 =", diff_lab, "，截距 = 参考组均值"), "与成组 t 检验 P 值完全相同"),
     stringsAsFactors = FALSE
   )
@@ -373,16 +379,16 @@ run_hw3_cut <- function(data, y, x, break_sets, ref_level = NULL, right = TRUE,
             a$Df[1], a$Df[2], a$F_value[1], p_phrase(a$P_value[1]), comp$AIC[i+1L])
   }, character(1))
   report_text <- paste(c(
-    sprintf("连续模型中，%s 每增加 1 单位，%s 均值估计改变 %+.4g（95%% CI %.4g 至 %.4g），t = %.3f，%s，AIC = %.3f。",
+    sprintf("连续模型中，%s 每增加 1 个单位，%s 的平均变化量为 %+.4g（95%% CI %.4g 至 %.4g），t = %.3f，%s，AIC = %.3f。",
       x, y, slope$Estimate, slope$CI_low, slope$CI_high, slope$t_value, p_phrase(slope$P_value), comp$AIC[1]),
-    paste0(if (auto_breaks) "采用样本分位数切组，" else "采用指定切点分组，",
+    paste0(if (auto_breaks) "按样本分位数分组，" else "采用指定切点分组，",
       if (right) "切点归入较低组。" else "切点归入较高组。",
-      "各方案的截距为首组均值，哑变量系数为相对首组的均值差。"),
+      "各方案均以第一组为参照，截距为该组均值，哑变量系数为其余各组与第一组的均值差。"),
     schemes,
     sprintf("%s的 AIC 最小，与次优模型相差 %.3f。%s", best, gap,
       if (gap < 2) "拟合差别较小，连续形式保留了组内信息。" else
-        if (grepl("连续", best)) "连续形式拟合更好，切组丢失了组内梯度。" else
-          "分组形式拟合更好，提示连续变量与结局可能存在非线性关系。")
+        if (grepl("连续", best)) "连续形式拟合更好，分组会丢失组内差异的信息。" else
+          "分组模型拟合更好，提示自变量与因变量之间可能存在非线性关系。")
   ), collapse = "\n\n")
 
   new_exam_res(
@@ -527,7 +533,7 @@ ancova_conditional <- function(df, g, x, pa) {
     x, pa$test$Df[2], pa$test$Res_Df[2], pa$F, p_phrase(pa$p),
     paste(sprintf("%s %.4f", groups, pa$slopes$Group_Slope[seq_along(groups)]), collapse = "、"), x)
   if (lower > upper) {
-    return(list(note = c(note, "各组协变量范围没有共同交集，统一水平下的组间比较涉及外推。")))
+    return(list(note = c(note, "各组协变量的取值范围没有共同交集，在同一取值下比较各组均值需要外推。")))
   }
   at <- unique(c(lower, (lower + upper)/2, upper))
   fit <- pa$m_int
@@ -555,7 +561,7 @@ ancova_conditional <- function(df, g, x, pa) {
     x, results$协变量值, results$Contrast, results$Adj_Diff, results$CI_low, results$CI_high, p_phrase(results$Holm_P))
   if (length(details) > 9L) details <- details[order(results$Holm_P)[1:6]]
   label <- if (nrow(results) > 9L) "以下列出校正 P 值最小的六项，完整结果见表。" else ""
-  note <- c(note, sprintf("各组 %s 的共同范围为 %.3f 至 %.3f。对范围端点及中点的全部组对做 Holm 校正。%s%s。",
+  note <- c(note, sprintf("各组 %s 的共同范围为 %.3f 至 %.3f。在两端及中点分别比较各组均值，对所有比较的 P 值作 Holm 校正。%s%s。",
                           x, lower, upper, label, paste(details, collapse = "。")))
   list(table = results, note = note)
 }

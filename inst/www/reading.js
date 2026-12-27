@@ -215,7 +215,44 @@
     else step(reader, e.key === 'ArrowDown' ? 1 : -1);
   });
 
+  function setupMenu() {
+    const menu = one('.main-sidebar');
+    const button = one('.main-header [data-widget="pushmenu"]');
+    const narrow = window.matchMedia('(max-width: 991.98px)');
+    button.setAttribute('role', 'button');
+    button.setAttribute('aria-label', '切换分析菜单');
+    button.setAttribute('aria-controls', menu.id);
+    const sync = () => {
+      const classes = document.body.classList;
+      const open = narrow.matches ? classes.contains('sidebar-open') : !classes.contains('sidebar-collapse');
+      button.setAttribute('aria-expanded', String(open));
+      menu.inert = !open;
+    };
+    // bs4Dash 也会在点击遮罩和调整窗口时改变菜单状态。
+    new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    narrow.addEventListener('change', sync);
+    sync();
+
+    const closeDrawer = () => {
+      if (!narrow.matches || !document.body.classList.contains('sidebar-open')) return;
+      button.click();
+      button.focus({ preventScroll: true });
+    };
+    menu.addEventListener('click', e => {
+      if (e.target.closest('.nav-sidebar .nav-link')) closeDrawer();
+    });
+    button.addEventListener('keydown', e => {
+      if (e.key !== ' ') return;
+      e.preventDefault();
+      if (!e.repeat) button.click();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeDrawer();
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    setupMenu();
     Shiny.addCustomMessageHandler('answerReady', ready => {
       if (!ready) return;
       document.body.classList.remove('reading-only');

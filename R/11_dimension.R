@@ -28,7 +28,7 @@ dr_vector <- function(x, numeric = FALSE) {
 }
 
 # 每行是观测时，统一用同一批完整记录拟合。给定矩阵时不能反推个体得分。
-dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL) {
+dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL, module = "pca") {
   if (length(vars) < 2 || anyDuplicated(vars) || !all(vars %in% names(data)))
     stop("请至少选择两个不同的数值指标。")
   if (any(c(id_col, y) %in% vars) || anyDuplicated(c(id_col, y))) stop("请从分析指标中去掉编号和回归结局。")
@@ -38,26 +38,33 @@ dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL) {
   if (!all(is_num)) stop("应选连续数值列，请检查 ", dr_names(needed[!is_num]), "。")
   p <- length(vars)
   labels <- vars
+  course_labels <- attr(data, "exam_course_labels")[[module]]
   for (j in seq_along(vars)) {
     label <- attr(data[[vars[j]]], "label", exact = TRUE)
     if (is.null(label)) label <- attr(data, "exam_labels")[vars[j]]
+    if (vars[j] %in% names(course_labels)) label <- course_labels[vars[j]]
     if (length(label) && !is.na(label) && nzchar(label)) labels[j] <- paste0(vars[j], "（", label, "）")
   }
   if (input_type == "raw") {
     finite <- rowSums(!is.finite(as.matrix(data[needed]))) == 0
     x <- as.matrix(data[finite, vars, drop = FALSE])
     n <- nrow(x)
-    if (n < 3) stop("去掉缺失和非有限值后，有效样本不足 3 例。")
+    if (n < 3) stop("去掉缺失和非有限值后，有效记录不足 3 条。")
     sd0 <- apply(x, 2, sd)
     if (any(sd0 == 0)) stop("常数列无法标准化，请移除 ", dr_names(vars[sd0 == 0]), "。")
-    ids <- if (is.null(id_col)) which(finite) else as.character(data[[id_col]][finite])
+    ids <- if (is.null(id_col)) exam_file_rows(data)[finite] else as.character(data[[id_col]][finite])
     keys <- data.frame(原行号 = which(finite), 标识 = ids)
     desc <- data.frame(变量 = vars, 均值 = colMeans(x), 标准差 = sd0, 方差 = sd0^2,
                        最小值 = apply(x, 2, min), 中位数 = apply(x, 2, median),
                        最大值 = apply(x, 2, max), row.names = NULL)
+    subject <- exam_subject(data)
+    field_names <- sub("^[^（]+（(.+)）$", "\\1", labels)
+    grades <- subject == "学生" && all(exam_grade_fields(field_names))
+    intro <- if (grades) sprintf("分析 %s的 %d 门成绩。", exam_count(n, subject), p) else
+      sprintf("共纳入 %s，分析 %d 项指标。", exam_count(n, subject), p)
+    if (any(!finite)) intro <- paste0(sprintf("剔除 %d 条含缺失或非有限值的记录后，", sum(!finite)), intro)
     return(list(x = x, keys = keys, desc = desc, n = n, S = cov(x), R = cor(x), labels = labels,
-                text = paste0(if (any(!finite)) sprintf("剔除缺失或非有限记录 %d 例后，", sum(!finite)),
-                              sprintf("纳入 %d 例、%d 项指标。", n, p))))
+                subject = subject, references = exam_ref(data, id_col, which(finite)), grades = grades, text = intro))
   }
   if (!input_type %in% c("cor", "cov")) stop("数据类型应为 raw、cor 或 cov。")
   if (!is.null(y)) stop("主成分回归需要个体原始数据。")
@@ -200,7 +207,7 @@ pca_axes <- function(A, orient, flip) {
   list(V = V, values = values, C = C)
 }
 
-pca_axis_text <- function(axes, ix, labels, axis_names) {
+pca_axis_text <- function(axes, ix, labels, axis_names, grades = FALSE) {
   V <- axes$V[, ix, drop = FALSE]
   if (length(axis_names) && length(axis_names) != ncol(V)) stop("请填写与保留主成分数相同的名称，或将命名栏留空。")
   if (length(axis_names)) colnames(V) <- paste0(colnames(V), "（", axis_names, "）")
@@ -225,16 +232,30 @@ pca_axis_text <- function(axes, ix, labels, axis_names) {
         prominent <- indices[abs(b[indices]) >= .8 * abs(b[indices[1]])]
         dr_names(short_labels[prominent], 3)
       }
-      short <- sprintf("反映 %s 与 %s 的对比，得分越高越偏向前者", leading(positive), leading(negative))
+      short <- if (grades) {
+        sprintf("反映 %s 与 %s 的相对差异，得分越高，前者的成绩相对越好", leading(positive), leading(negative))
+      } else {
+        sprintf("反映 %s 与 %s 的对比，得分越高越偏向前者", leading(positive), leading(negative))
+      }
       if (min(sum(b[pos]^2), sum(b[neg]^2)) < .01) {
         direction <- "一侧的系数平方和不足 1%，变异主要来自另一侧。"
         short <- sprintf("主要反映 %s 的变化（系数 %+.2f）", short_labels[top[1]], b[top[1]])
       }
     } else {
-      direction <- paste0("非零系数同号。指标同向时，得分越高代表相应指标的整体水平越",
-                          if (any(pos)) "高。" else "低。")
-      short <- sprintf("非零系数均为%s，反映整体水平，%s 的权重最大（%+.2f）",
-                       if (any(pos)) "正" else "负", short_labels[top[1]], b[top[1]])
+      same_sign <- if (any(pos)) "正" else "负"
+      change <- if (any(pos)) "高" else "低"
+      if (grades && all(pos | neg)) {
+        direction <- sprintf("各科系数均为%s，得分越高，整体成绩越%s。", same_sign, change)
+        short <- sprintf("反映整体成绩，各科系数均为%s，%s", same_sign,
+                         if (any(pos)) "成绩越好，得分越高" else "成绩越好，得分越低")
+      } else if (sum(pos | neg) == 1L) {
+        short <- sprintf("反映 %s 的变化（系数 %+.2f）", short_labels[top[1]], b[top[1]])
+        direction <- paste0(short, "。")
+      } else {
+        direction <- sprintf("非零系数均为%s，得分越高，相应指标的加权平均值越%s。", same_sign, change)
+        short <- sprintf("反映各项指标的整体水平，非零系数均为%s，%s 的权重最大（%+.2f）",
+                         same_sign, short_labels[top[1]], b[top[1]])
+      }
     }
     brief[j] <- sprintf("%s（%.1f%%）%s", colnames(V)[j], 100 * axes$values[j] / sum(axes$values), short)
     paragraphs[j] <- sprintf("%s 解释 %.2f%% 的变异，主要得分系数为 %s。%s", colnames(V)[j],
@@ -399,6 +420,29 @@ pca_ridge <- function(X, y, ridge_lambda, ridge_max, ridge_step) {
   list(path = path, predicted = predicted, comparison = comparison, plot = plot, text = text)
 }
 
+# 按未舍入得分确定最高分，并列时列出各对象。两种排名的首位相同时合写一句。
+pca_ranking_text <- function(d, pc1, composite = NULL) {
+  leaders <- function(rows) {
+    shown <- exam_ref_list(d$references[head(rows, 3L)])
+    if (length(rows) > 3L) shown <- paste0(shown, "等 ", exam_count(length(rows), d$subject, full = FALSE))
+    shown
+  }
+  sentence <- function(what, score, rows) {
+    tie <- if (length(rows) > 1L) "并列" else ""
+    sprintf("%s%s最高的是%s（%.4f）。", what, tie, leaders(rows), max(score))
+  }
+  first <- which(pc1 == max(pc1))
+  result <- sentence("第一主成分得分", pc1, first)
+  if (is.null(composite)) return(result)
+  top <- which(composite == max(composite))
+  if (identical(first, top)) {
+    rank <- if (length(top) == 1L) "均列第一" else "均并列第一"
+    return(sprintf("%s在两项排名中%s，第一主成分得分为 %.4f，加权综合得分为 %.4f。",
+                   leaders(top), rank, max(pc1), max(composite)))
+  }
+  paste0(result, sentence("加权综合得分", composite, top))
+}
+
 pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
   scores <- z %*% axes$V
   ix <- seq_len(sel$k)
@@ -410,18 +454,13 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
   tables <- list(个体得分 = indiv,
                  得分协方差阵 = dr_table(cov(scores), "成分"),
                  综合权重 = data.frame(主成分 = colnames(scores)[ix], 归一化权重 = wt))
-  best <- sprintf("样品 %s 的 PC1 得分最高，为 %.4f。",
-                  dr_names(indiv$标识[rank_pc1 == min(rank_pc1)]), max(scores[, 1]))
+  best <- pca_ranking_text(d, scores[, 1], if (sel$k > 1) index)
   contrast <- apply(axes$V[, ix, drop = FALSE], 2, function(b) any(b < -1e-8) && any(b > 1e-8))
   ranking <- if (any(contrast)) {
     if (sel$k == 1) "首轴反映指标间的相对差异。" else "保留的成分含对比轴，加权排名也反映结构差异。"
   } else "指标取向一致时，可按首轴得分比较整体水平。"
-  text <- paste0(best, if (sel$k > 1) "综合分按保留成分的贡献率归一加权。", ranking)
-  weighted <- if (sel$k > 1) {
-    first <- dr_names(indiv$标识[indiv$加权排名 == min(indiv$加权排名)])
-    sprintf("按贡献率加权后，样品 %s 的综合分最高，为 %.4f。", first, max(index))
-  }
-  brief <- c(综合评价 = paste0(best, weighted))
+  text <- paste0(if (sel$k > 1) "以各保留主成分的方差贡献率为权重，归一化后计算综合得分。", best, ranking)
+  brief <- c(综合评价 = best)
   if (rcond(d$R) >= 1e-12) {
     dist2 <- mahalanobis(d$x, colMeans(d$x), d$S, tol = 0)
     log_density <- -.5 * (ncol(d$x) * log(2 * pi) + as.numeric(determinant(d$S)$modulus) + dist2)
@@ -453,12 +492,14 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
     means <- aggregate(scores[, axis_ix, drop = FALSE], list(组别 = group_id), mean)
     means$例数 <- as.vector(table(group_id))
     tables$分组得分均值 <- means
-    group_means <- sprintf("%s 组（%d 例）PC1 均值 %.3f", means$组别, means$例数, means$PC1)
+    groups <- as.character(means$组别)
+    group_names <- ifelse(grepl("组$|^缺失组别$", groups), groups, paste(groups, "组"))
+    group_means <- sprintf("%s（%s）PC1 均值 %.3f", group_names, exam_count(means$例数, d$subject, FALSE), means$PC1)
     if (sel$k >= 2) group_means <- paste0(group_means, sprintf("、PC2 均值 %.3f", means$PC2))
     comparison <- paste0(dr_names(group_means), "。")
     if (nrow(means) == 2L && sel$k >= 2) {
-      comparison <- sprintf("%s 组与 %s 组的 PC1 均值为 %.2f 和 %.2f，PC2 均值为 %.2f 和 %.2f。",
-                            means$组别[1], means$组别[2], means$PC1[1], means$PC1[2], means$PC2[1], means$PC2[2])
+      comparison <- sprintf("%s与%s的 PC1 均值分别为 %.2f 和 %.2f，PC2 均值分别为 %.2f 和 %.2f。",
+                            group_names[1], group_names[2], means$PC1[1], means$PC1[2], means$PC2[1], means$PC2[2])
     }
     text <- c(text, paste0(dr_names(group_means), "。"))
     brief <- c(if (length(drop_vars)) brief["删项对照"], 分组比较 = comparison)
@@ -480,8 +521,12 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
 
 # 两类降维题共用的手写检验结论。直接取本次适用性检验，不另行计算。
 dr_brief_test <- function(d, diagnostics) {
-  sample <- if (is.na(d$n)) "未给样本量" else sprintf("共 %d 例", d$n)
-  if (is.null(d$x)) sample <- paste0("仅有矩阵，", sample, "，无个体得分")
+  sample <- if (is.null(d$x)) {
+    n <- if (is.na(d$n)) "未给样本量" else paste("样本量为", d$n)
+    paste0("题目仅给出矩阵，", n, "，无法计算个体得分")
+  } else {
+    paste("共纳入", exam_count(d$n, d$subject))
+  }
   if (diagnostics$singular) return(paste0(sample, "。相关阵奇异或接近奇异，常规 KMO 和 Bartlett 检验不适用。"))
   test <- diagnostics$tables$适用性检验
   kmo <- if (is.na(test$KMO)) "KMO 无定义" else sprintf("KMO = %.3f", test$KMO)
@@ -524,7 +569,7 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
     tables$协方差阵 <- dr_table(d$S)
     if (rcond(d$S) >= 1e-12) tables$协方差阵的逆 <- dr_table(solve(d$S))
   }
-  axis_report <- pca_axis_text(axes, ix, d$labels, axis_names)
+  axis_report <- pca_axis_text(axes, ix, d$labels, axis_names, isTRUE(d$grades))
   notes <- c(paste0(d$text, basis_text), diag_res$text, sel$text,
              "各主成分互不相关，方差为相应特征值。单位特征向量给出得分系数，相关载荷反映原指标与成分得分的相关程度。",
              axis_report$text)

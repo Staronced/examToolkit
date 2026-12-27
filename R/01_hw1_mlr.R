@@ -22,7 +22,7 @@
     stop("设计矩阵不满秩，以下系数因完全共线或空组合无法单独估计 ", paste(alias, collapse = "、"),
          "。请核对重复列、派生变量和哑变量编码。")
   }
-  if (stats::df.residual(fit) < min_df) stop("剩余自由度不足，请核对有效例数和因子水平数。")
+  if (stats::df.residual(fit) < min_df) stop("剩余自由度不足，请核对有效样本量和因子水平数。")
   y <- stats::model.response(stats::model.frame(fit))
   if (!is.numeric(y) || stats::sd(y) == 0) stop("请选用有变异的连续数值结局。")
   if (stats::deviance(fit) <= .Machine$double.eps^2 * 100 * sum((y - mean(y))^2)) {
@@ -71,7 +71,7 @@
       outside <- c(outside, sprintf("%s（样本范围 %.5g 至 %.5g）", v, limits[1], limits[2]))
     }
   }
-  if (length(outside)) return(paste0(paste(outside, collapse = "、"), "超出观测范围，属于外推。区间未计入样本范围外模型形式可能改变的风险。"))
+  if (length(outside)) return(paste0(paste(outside, collapse = "、"), "超出观测范围，属于外推。"))
   h <- (se_ci / stats::sigma(fit))^2
   largest <- max(stats::hatvalues(fit))
   if (h > largest + 1e-8) {
@@ -95,7 +95,7 @@
       test <- drop_table[i + 1L, ]
       lines <- c(lines, sprintf("%s 的整体偏 F 检验 F(%d, %d) = %.3f，%s，%s。",
                  var, test$Df, stats::df.residual(fit), test[["F value"]], p_phrase(test[["Pr(>F)"]]),
-                 if (isTRUE(test[["Pr(>F)"]] < .05)) "有证据表明至少两组的均值不同" else "尚无充分证据表明组间均值不同"))
+                 if (isTRUE(test[["Pr(>F)"]] < .05)) "组间均值差异显著" else "组间均值差异不显著"))
     }
     for (j in indices) {
       term <- colnames(mm)[j]
@@ -105,13 +105,13 @@
         ref <- rowSums(abs(mm[, indices, drop = FALSE])) == 0
         treatment <- any(ref) && all(code %in% c(0, 1)) && sum(code) == 1
         label <- if (treatment) {
-          sprintf("%s 的 %s 组与参考组 %s 相比", var, levels(df[[var]])[which(code == 1)], as.character(df[[var]][which(ref)[1]]))
+          sprintf("%s 取 %s 时，与参考组 %s 相比", var, levels(df[[var]])[which(code == 1)], as.character(df[[var]][which(ref)[1]]))
         } else paste0("按当前对比编码，", term)
       }
       b <- cf[j, 1]
-      evidence <- if (cf[j, 4] < .05) "区间不含 0" else "区间包含 0，方向尚不明确"
+      evidence <- if (cf[j, 4] < .05) "区间不含 0，系数显著" else "区间包含 0，系数不显著"
       direction <- if (b > 0) "增加" else if (b < 0) "减少" else "变化"
-      txt <- sprintf("%s，%s 均值估计%s %.5g，系数的 95%% 置信区间为 [%.5g, %.5g]，t = %.3f，%s。%s。",
+      txt <- sprintf("%s，%s 的均值预计%s %.5g。系数的 95%% 置信区间为 [%.5g, %.5g]，t = %.3f，%s。%s。",
                      label, y, direction, abs(b), bounds[j, 1], bounds[j, 2], cf[j, 3], p_phrase(cf[j, 4]), evidence)
       if (!factor_var) txt <- paste0(txt, sprintf("标准化系数为 %.4f，偏相关系数为 %.4f。", coef_tbl$Std_Beta[j], coef_tbl$Partial_r[j]))
       lines <- c(lines, txt)
@@ -128,9 +128,9 @@
   if (length(reverse)) notes <- paste0("调整后方向改变的项有 ", paste(tbl$Term[reverse], collapse = "、"), "。")
   if (length(changed)) {
     i <- changed[which.max(abs(tbl$Pct_Change[changed]))]
-    notes <- c(notes, sprintf("%d 项相对变化的绝对值达到 10%%。其中 %s 的粗系数为 %.4f，调整后为 %.4f，相对变化 %+.2f%%。",
+    notes <- c(notes, sprintf("调整前后有 %d 个系数的相对变化幅度达到 10%%，其中 %s 的系数由 %.4f 变为 %.4f，相对变化为 %+.2f%%。",
                               length(changed), tbl$Term[i], tbl$Crude_b[i], tbl$Adj_b[i], tbl$Pct_Change[i]))
-  } else if (length(near) < nrow(tbl)) notes <- c(notes, "可比较各项的系数相对变化均小于 10%。")
+  } else if (length(near) < nrow(tbl)) notes <- c(notes, "可比较的系数相对变化幅度均小于 10%。")
   if (length(near)) notes <- c(notes, paste0(paste(tbl$Term[near], collapse = "、"), "的粗系数接近 0，改看绝对变化。"))
   paste(notes, collapse = "")
 }
@@ -139,10 +139,15 @@
   methods <- sel$summary[-1, , drop = FALSE]
   sets <- unique(methods$Selected)
   intro <- sprintf("引入和剔除的 P 值阈值分别为 %g 和 %g。", alpha_in, alpha_out)
-  if (length(sets) == 1L) return(paste0(intro, "各筛选方法在当前样本均选出 ", sets, "。"))
-  selected <- function(label) methods$Selected[methods$Method == label][1]
-  paste0(intro, "各方法得到 ", length(sets), " 种组合。P 值逐步法选出 ", selected("逐步法 (P 值)"),
-         "，AIC 逐步法选出 ", selected("逐步法 (AIC)"), "。")
+  if (length(sets) == 1L) return(paste0(intro, "各筛选方法均", .selection_result(sets), "。"))
+  selected <- function(label) .selection_result(methods$Selected[methods$Method == label][1])
+  paste0(intro, "各方法得到 ", length(sets), " 种组合。P 值逐步法", selected("逐步法 (P 值)"),
+         "，AIC 逐步法", selected("逐步法 (AIC)"), "。")
+}
+
+.selection_result <- function(terms) {
+  if (identical(terms, "(仅截距)")) return("仅保留截距项")
+  paste0("选出 ", terms)
 }
 
 .backward_alpha <- function(fit, data, alpha_out = 0.10) {
@@ -197,7 +202,7 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   n_raw <- nrow(df)
   df <- df[stats::complete.cases(df), , drop = FALSE]
   n_used <- nrow(df)
-  if (n_used < length(x) + 3L) stop("完整观测的例数不足，请核对缺失和变量个数。")
+  if (n_used < length(x) + 3L) stop("完整记录不足，请核对缺失值和变量个数。")
 
   df <- .regression_frame(df, y, x)
   if (!isTRUE(0 < alpha_in && alpha_in <= alpha_out && alpha_out < 1)) {
@@ -341,7 +346,7 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   ci_w <- p_ci$fit[1, "upr"] - p_ci$fit[1, "lwr"]
   pi_w <- p_pi$fit[1, "upr"] - p_pi$fit[1, "lwr"]
   pred_df <- data.frame(
-    Interval_Type = c("均数 95% 置信区间 (CI)", "个体 95% 预测区间 (PI)"),
+    Interval_Type = c("均值的 95% 置信区间 (CI)", "单次观测的 95% 预测区间 (PI)"),
     Fit = round(c(p_ci$fit[1, "fit"], p_pi$fit[1, "fit"]), 4),
     SE = round(c(se_ci, se_pi), 4),
     Lower = round(c(p_ci$fit[1, "lwr"], p_pi$fit[1, "lwr"]), 4),
@@ -395,7 +400,7 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
       graphics::plot(df[[focal_num]], df[[y]], pch = 19, cex = 0.65,
                      col = grDevices::rgb(0.17, 0.36, 0.52, 0.32),
                      ylim = yl, xlab = paste0(focal_num, " (其余自变量固定于基准点)"),
-                     ylab = y, main = sprintf("%s 对 %s 的拟合均数 95%% CI 与个体 95%% PI", focal_num, y))
+                     ylab = y, main = sprintf("%s 与 %s 的拟合关系及区间估计", focal_num, y))
       graphics::polygon(c(xr, rev(xr)), c(ppi[, "lwr"], rev(ppi[, "upr"])),
                         col = grDevices::rgb(0.69, 0.23, 0.18, 0.14), border = NA)
       graphics::polygon(c(xr, rev(xr)), c(pci[, "lwr"], rev(pci[, "upr"])),
@@ -403,7 +408,7 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
       graphics::lines(xr, pci[, "fit"], col = .toolkit_palette$blue, lwd = 2.4)
       graphics::lines(xr, ppi[, "lwr"], col = .toolkit_palette$red, lty = 2, lwd = 1.4)
       graphics::lines(xr, ppi[, "upr"], col = .toolkit_palette$red, lty = 2, lwd = 1.4)
-      graphics::legend("topleft", c("样本散点", "调整后拟合线", "均数 95% CI", "个体 95% PI"),
+      graphics::legend("topleft", c("样本散点", "调整后拟合线", "均值 95% CI", "单次观测 95% PI"),
                        col = c(grDevices::rgb(0.17, 0.36, 0.52, 0.5), .toolkit_palette$blue,
                                grDevices::rgb(0.17, 0.36, 0.52, 0.45), .toolkit_palette$red),
                        pch = c(19, NA, NA, NA), lty = c(NA, 1, 1, 2),
@@ -416,11 +421,11 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   sel <- if (length(x) >= 2L) run_variable_selection(df, y, x, alpha_in = alpha_in, alpha_out = alpha_out) else NULL
   pcm <- if (length(num_x) >= 2L) tryCatch(partial_cor_matrix(df, c(y, num_x)), error = function(e) NULL) else NULL
   formula_text <- paste(deparse(fml), collapse = " ")
-  overall <- sprintf("纳入 %d 例，因缺失剔除 %d 例。模型 %s 的整体 F(%d, %d) = %.3f，%s。%s模型解释样本中 %.2f%% 的结局变异，调整 R² 为 %.4f，残差标准误为 %.4f。",
-                     n_used, n_raw - n_used, formula_text, model_fit_df$df1, model_fit_df$df2, model_fit_df$F_stat,
+  overall <- sprintf("%s回归模型（%s）的整体检验结果为 F(%d, %d) = %.3f，%s。%s模型解释了因变量总变异的 %.2f%%，调整 R² 为 %.4f，残差标准误为 %.4f。",
+                     .regression_sample(n_used, n_raw), formula_text, model_fit_df$df1, model_fit_df$df2, model_fit_df$F_stat,
                      p_phrase(overall_p), if (overall_p < .05) "至少一个非截距系数不为零。" else "整体回归未达显著。",
                      100 * sm$r.squared, sm$adj.r.squared, sm$sigma)
-  slope_intro <- if (length(x) > 1L) "固定其余自变量后，各项的效应如下。" else "单因素回归中，"
+  slope_intro <- if (length(x) > 1L) "控制其余自变量后，" else ""
   slopes <- .regression_slopes(df, fit, x, y, coef_tbl, d1)
   numeric_rows <- which(attr(mm, "assign") %in% which(x %in% num_x))
   ranking <- if (length(numeric_rows) > 1L) {
@@ -430,12 +435,12 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   }
   selection <- if (!is.null(sel)) {
     removed <- if (is.null(bw_res$steps_df)) "未剔除变量" else paste0("依次剔除 ", paste(bw_res$steps_df$Removed, collapse = "、"))
-    paste0("保留至少一个自变量的向后法", removed, "，得到 ", comp_models_df$Formula[2], "。",
+    paste0("向后法要求至少保留一个自变量，本次", removed, "，得到 ", comp_models_df$Formula[2], "。",
            .regression_selection(sel, alpha_in, alpha_out))
   }
   point_label <- paste(names(new_pt), vapply(new_pt, function(v) if (is.numeric(v)) sprintf("%.5g", v) else as.character(v), character(1)),
                        sep = "=", collapse = "，")
-  prediction <- sprintf("在 %s 时，%s 的全模型预测值为 %.4f。同条件下总体均值的 95%% 置信区间为 [%.4f, %.4f]，新个体的 95%% 预测区间为 [%.4f, %.4f]。个体预测还包含个体随机变异，其区间宽度为均值区间的 %.2f 倍。%s",
+  prediction <- sprintf("当 %s 时，全模型对 %s 的预测值为 %.4f。总体均值的 95%% 置信区间为 [%.4f, %.4f]，单次新观测的 95%% 预测区间为 [%.4f, %.4f]。后者还包含随机误差，宽度为前者的 %.2f 倍。%s",
                         point_label, y, pred_df$Fit[1], pred_df$Lower[1], pred_df$Upper[1], pred_df$Lower[2], pred_df$Upper[2],
                         pred_df$Width_Ratio_PI_CI[2], .regression_domain(df, x, new_pt, fit, se_ci))
   report_text <- paste(c(overall, paste0(slope_intro, slopes), ranking,

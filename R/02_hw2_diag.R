@@ -438,7 +438,7 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
                      pos = 3, cex = 0.82, col = .toolkit_palette$red, font = 2)
     }
     graphics::legend("topright",
-                     legend = c(sprintf("Cook's D > %.4f (%d例)", cook_cut, sum(flag_cook, na.rm = TRUE)),
+                     legend = c(sprintf("Cook's D > %.4f (%d 个点)", cook_cut, sum(flag_cook, na.rm = TRUE)),
                                 "其他观测"),
                      pt.cex = c(1.5, 0.8), pch = 19,
                      col = c(.toolkit_palette$red, grDevices::rgb(0.35, 0.35, 0.35, 0.55)),
@@ -491,26 +491,27 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
     signal <- c(p_ncv, p_bp) < .05
     decision <- if (isTRUE(xor(signal[1], signal[2]))) "两项异方差检验的结论不一致。" else if (any(signal, na.rm = TRUE)) {
       "残差存在异方差。"
-    } else "未见充分的异方差证据。"
+    } else "未见明显异方差。"
     paste0(paste(tests, collapse = "，"), "。", decision)
   }
   assump_str <- paste(c(
-    test_note("RESET", p_rst, "提示模型可能遗漏非线性项或交互项", "未见充分的模型形式偏离证据",
+    test_note("RESET", p_rst, "提示模型可能遗漏非线性项或交互项", "未见明显的模型设定偏差",
               if (new_rank < fit$rank + 2L) " 的二、三次项没有提供两个独立的新方向，未作检验" else "未能计算"),
-    test_note("Shapiro-Wilk", p_sw, "提示残差偏离正态", "未见充分的残差非正态证据",
-              if (n > 5000L) "因样本超过 5000 例省略，改看 Q-Q 图" else "未能计算"),
+    test_note("Shapiro-Wilk", p_sw, "提示残差偏离正态", "未见残差明显偏离正态分布",
+              if (n > 5000L) " 检验因样本量超过 5000 而省略，可结合 Q-Q 图判断" else "未能计算"),
     variance,
-    test_note("Durbin-Watson", p_dw, "提示相邻残差可能有关联", "未发现充分的一阶自相关证据"),
+    test_note("Durbin-Watson", p_dw, "提示相邻残差可能有关联", "未见明显的一阶自相关"),
     "自相关检验以观测按时间或采集次序排列为前提。"
   ), collapse = "")
 
   n_cook <- sum(flag_cook)
   top <- top_influential[1, ]
   top_note <- if (is.finite(top$Cooks_D)) {
-    sprintf("第 %s 行（ID 为 %s）的 Cook 距离最大，为 %.5f，%s。", top$Row_Idx, top$Obs_ID, top$Cooks_D,
-            if (n_cook) "超过筛查线" else "未超线，暂去该行只作探索性比较")
+    id_note <- if (!is.null(id_col)) sprintf("（编号 %s）", top$Obs_ID) else ""
+    sprintf("第 %s 行%s的 Cook 距离最大，为 %.5f，%s。", top$Row_Idx, id_note, top$Cooks_D,
+            if (n_cook) "超过筛查线" else "未超线")
   } else "没有可计算 Cook 距离的观测。"
-  flags <- sprintf("共分析 %d 例。外学生化残差绝对值超过 2 的有 %d 例，其中超过 3 的有 %d 例。杠杆值高于 %.4f 的有 %d 例，Cook 距离高于 %.4f 的有 %d 例，DFFITS 绝对值高于 %.4f 的有 %d 例。",
+  flags <- sprintf("共 %d 个观测点。外学生化残差绝对值超过 2 的有 %d 个，超过 3 的有 %d 个。杠杆值高于 %.4f 的有 %d 个，Cook 距离高于 %.4f 的有 %d 个，DFFITS 绝对值高于 %.4f 的有 %d 个。",
                    n, sum(flag_out), sum(flag_out3), lev_cut2, sum(flag_lev), cook_cut, n_cook, dff_cut, sum(flag_dff))
   infl_str <- paste0(flags, top_note,
     if (any(unit_hat)) "存在杠杆值为 1 的观测，该点删点统计量不可估。",
@@ -524,8 +525,8 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
     row <- detail[i, ]
     paste0("按原模型标准误衡量，系数变化最大的一次为", row$情景, "。", row$变量,
            sprintf(" 从 %.5g 变为 %.5g，删后 95%% 置信区间为 [%.5g, %.5g]。", row$原系数, row$删后系数, row$删后下限, row$删后上限),
-           if (length(reversed)) paste0("删点后方向改变的项有 ", paste(reversed, collapse = "、"), "。") else "已比较的斜率未见明确反号。",
-           if (length(changed)) paste0("P 值跨过 0.05 的项有 ", paste(changed, collapse = "、"), "。") else "本次删点比较中没有 P 值跨过 0.05。")
+           if (length(reversed)) paste0("删点后方向改变的项有 ", paste(reversed, collapse = "、"), "。") else "各斜率均未反号。",
+           if (length(changed)) paste0("P 值跨过 0.05 的项有 ", paste(changed, collapse = "、"), "。") else "删点前后的显著性判断一致。")
   }
   if (length(skipped)) sensitivity <- paste0(sensitivity, "以下情景无法按同一组系数复算，需核查水平缺失或秩不足。", paste(skipped, collapse = "，"), "。")
 
@@ -535,7 +536,7 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
     i <- which.max(vif_df$Adj_GVIF_Sq)
     mx <- vif_df$Adj_GVIF_Sq[i]
     label <- if (any(vif_df$Df > 1L)) "按自由度校正的等效 VIF" else "方差膨胀因子 VIF"
-    status <- if (mx >= 10) "达到 10 的警戒线，个别系数可能难以分别估计。" else if (mx >= 5) "达到 5，提示共线性。" else "均低于 5 的参考线。"
+    status <- if (mx >= 10) "达到 10 的警戒线，个别系数可能难以分别估计。" else if (mx >= 5) "达到 5，提示共线性。" else "低于参考值 5。"
     paste0(label, sprintf(" 最大为 %.3f（%s），", mx, vif_df$Variable[i]), status,
            if (is.finite(cond_num)) sprintf("标准化数值自变量矩阵的条件数为 %.2f。", cond_num))
   }

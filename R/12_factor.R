@@ -296,7 +296,7 @@ run_fa <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   dr_number(max_iter, "迭代上限", 1, 100000, TRUE)
   dr_number(tol, "收敛容限", 1e-14, 1)
   dr_number(lower, "特殊方差下界", 1e-10, .99)
-  d <- dr_input(data, vars, id_col, input_type, n_obs)
+  d <- dr_input(data, vars, id_col, input_type, n_obs, module = "fa")
   diagnostics <- dr_diagnostics(d, alpha)
   axes <- pca_axes(d$R, "largest", NULL)
   sel <- dr_selection(axes$values, rule, k, target, TRUE, "公因子")

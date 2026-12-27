@@ -89,7 +89,7 @@
                   card("平均轮廓系数", val(meta$silhouette, "%.3f"), "chart-bar", "warning")))
     }
     if (mod %in% c("da", "classify")) {
-      return(list(card("训练样品", val(meta$n), "users"),
+      return(list(card("训练集大小", val(meta$n), "users"),
                   card("组数 / 入模指标数", paste(meta$k, meta$p, sep = " / "), "layer-group"),
                   card("回代错判率", val(100 * meta$error, "%.2f%%"), "exchange-alt", "warning"),
                   card("验证错判率", val(100 * meta$validation_error, "%.2f%%"), "check", "success")))
@@ -136,7 +136,7 @@
   if (mod %in% c("hw4_ancova", "hw3_glm_ancova") && isTRUE(r$meta$nonparallel)) {
     comparisons <- r$tables[["协变量分层组间差"]]
     return(list(
-      list(title = "纳入例数", value = r$meta$n, color = "primary", icon = "users"),
+      list(title = "样本量", value = r$meta$n, color = "primary", icon = "users"),
       list(title = "斜率平行性", value = p_phrase(r$meta$par_p), color = "warning", icon = "sliders-h"),
       list(title = "解读依据", value = "交互模型", color = "info", icon = "chart-line"),
       list(title = "组间比较", value = if (is.null(comparisons)) "无共同范围" else "按协变量取值", color = "primary", icon = "layer-group")
@@ -329,6 +329,11 @@ exam_ui <- function() dashboardPage(
           .step("2", "变量与参数"),
           conditionalPanel("['pca','fa','cluster','da','classify'].includes(input.module)",
             .sel("mv_id", "对象标识（可选）", c("用行号" = "")),
+            tags$details(
+              tags$summary("解读对象 · ", textOutput("subject_caption", inline = TRUE)),
+              selectInput("mv_subject", "解读中的称呼",
+                          c("自动识别" = "", setdiff(.exam_units$subject, c("指标", "变量"))),
+                          selectize = FALSE)),
             conditionalPanel("['da','classify'].includes(input.module)",
               .sel("mv_group", "已知分组"), uiOutput("group_key")),
             .sel("mv_vars", "分析指标（按选取顺序）", multiple = TRUE, plugins = list("remove_button")),
@@ -553,7 +558,16 @@ exam_server <- function(input, output, session) {
   })
   # 加入结果只在本会话生效。换文件、工作表或标签编码时清除全部派生列。
   working <- reactiveVal(NULL)
-  observeEvent(original(), working(NULL), priority = 100)
+  observeEvent(original(), {
+    working(NULL)
+    updateSelectInput(session, "mv_subject", selected = "")
+  }, priority = 100)
+  subject <- reactive({
+    choice <- exam_maybe(input$mv_subject)
+    if (is.null(choice)) exam_subject(original()) else choice
+  })
+  output$subject_caption <- renderText(subject())
+  outputOptions(output, "subject_caption", suspendWhenHidden = FALSE)
   cur_data <- reactive({
     base <- original()
     active <- working()
@@ -759,17 +773,22 @@ exam_server <- function(input, output, session) {
       retained <- setdiff(seq_len(nrow(df)), excluded)
       if (!length(retained)) stop("排除后没有可分析的记录。")
       dataset <- df[retained, , drop = FALSE]
+      if (input$module %in% mv_modules) {
+        attr(dataset, "exam_subject") <- subject()
+        attr(dataset, "exam_file_rows") <- retained
+      }
       out <- do.call(spec$fun, c(list(data = dataset), spec$args))
       if (length(excluded)) {
         out$tables[["分析行号对照"]] <- data.frame(分析行号 = seq_along(retained), 文件行号 = retained)
         out$report_text <- paste0("预先排除文件行号 ", paste(excluded, collapse = "、"),
-          "。下文行号按筛后数据计，见分析行号对照表。\n\n", out$report_text)
+          "。解读中的行号对应原始数据，表中另列分析行号。\n\n", out$report_text)
       }
-      out$meta$excluded <- excluded
+      if (input$module %in% mv_modules) out$meta$excluded <- excluded
       out$meta$source_name <- source_name()
       out$meta$augmented <- exam_augment(df, out, retained)
       out$meta$alpha <- if (is.null(spec$args[["alpha"]])) .05 else spec$args[["alpha"]]
       step <- list(spec = spec, excluded = excluded)
+      if (input$module %in% mv_modules) step$subject <- subject()
       out$meta$steps <- c(working()$steps, list(step))
       out$call_code <- exam_script(out$meta$steps, import_args(), input$data_src, input$sample_file)
       snapshot <- cfg_now()
@@ -883,7 +902,7 @@ exam_server <- function(input, output, session) {
     if (!up_to_date()) return(p("运行分析后可在这里查阅统计表。"))
     fields <- table_names()
     labels <- vapply(fields, function(key) {
-      if (key %in% names(.table_cn_labels)) .table_cn_labels[[key]] else key
+      if (key %in% names(.table_cn_labels)) .table_cn_labels[[key]] else exam_table_titles(key)
     }, character(1))
     titles <- sprintf("%02d   %s", seq_along(labels), labels)
     div(class = "table-switch",
@@ -904,7 +923,23 @@ exam_server <- function(input, output, session) {
     if (!up_to_date()) return(NULL)
     field <- req(input$table_choice)
     req(field %in% table_names())
-    df <- format_display_table(live_result()$tables[[field]])
+    r <- live_result()
+    df <- r$tables[[field]]
+    row_field <- intersect(c("原行号", "行号"), names(df))
+    if (r$module %in% mv_modules && length(row_field)) {
+      # 没有选标识列时，不再把行号重复显示成一个编号。
+      step <- r$meta$steps[[length(r$meta$steps)]]
+      if (is.null(step$spec$args$id_col) && !anyNA(df[[row_field[1]]])) {
+        redundant <- switch(r$module, pca = , fa = "标识", da = , classify = "编号")
+        if (length(redundant)) df[[redundant]] <- NULL
+      }
+      if (length(r$meta$excluded)) {
+        names(df)[names(df) == row_field[1]] <- "分析行号"
+        df$文件行号 <- r$tables$分析行号对照$文件行号[df$分析行号]
+        df <- df[c("文件行号", setdiff(names(df), "文件行号"))]
+      }
+    }
+    df <- format_display_table(df)
     digits <- as.integer(req(input$table_digits))
     if (digits) {
       for (i in which(vapply(df, is.double, logical(1)))) df[[i]] <- signif(df[[i]], digits)

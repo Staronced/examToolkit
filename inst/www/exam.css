@@ -16,11 +16,15 @@ button:focus-visible, summary:focus-visible, [contenteditable="plaintext-only"]:
 .main-header.navbar, .brand-link { height:var(--header)!important; min-height:var(--header); background:white!important;
   border-bottom:1px solid var(--line)!important; align-items:center; }
 .main-header .nav-link { color:var(--muted)!important; }
-.brand-link { display:flex; padding-left:23px; }
+/* AdminLTE 固定标题默认宽 250px，收起窄侧栏后会挡住菜单按钮。 */
+.main-sidebar > .brand-link { display:flex; padding-left:23px; width:inherit!important; }
+.main-header [data-widget="pushmenu"]:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
 .brand-link .brand-text { font-size:17px; font-weight:650!important; letter-spacing:.08em; color:var(--ink)!important; }
 .brand-link:before { content:'Σ'; font: bold 24px Georgia,serif; color:var(--accent); margin-right:10px; }
 .current-method { display:flex; align-items:center; font-size:15px; font-weight:600; }
-.hdr-badge { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.main-header .navbar-nav:first-child { flex-shrink:0; }
+.main-header .navbar-nav.ml-auto, .main-header .navbar-nav.ml-auto > li, #header_badge_ui { min-width:0; }
+.hdr-badge { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .hdr-badge b { font-weight:500; }
 .main-sidebar { background:var(--nav)!important; border-right:1px solid var(--line); }
 .main-sidebar .sidebar { padding:0 14px; }

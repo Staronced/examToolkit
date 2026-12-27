@@ -247,9 +247,8 @@ run_ancova <- function(data, y, group, base, ref = NULL,
   p_base <- unadj_comp_df$P_value[1]
   p_raw  <- unadj_comp_df$P_value[2]
   p_anc  <- d1_anc[group, "Pr(>F)"]
-  notes <- sprintf("纳入 %d 例完整记录，剔除 %d 例缺失。基线组间检验%s（%s），未校正终点比较%s，终点减基线的变化量比较%s。",
-    nrow(df), nrow(data) - nrow(df), p_phrase(p_base),
-    if (p_base < .05) "存在组间差异" else "未见明确差异",
+  notes <- sprintf("%s各组基线均值差异%s（%s）。未调整时，终点值和变化量（终点值减基线值）的组间比较结果分别为 %s 和 %s。",
+    .regression_sample(nrow(df), nrow(data)), if (p_base < .05) "显著" else "不显著", p_phrase(p_base),
     p_phrase(p_raw), p_phrase(unadj_comp_df$P_value[3]))
   if (nonparallel) {
     notes <- c(notes, conditional$note)
@@ -262,12 +261,12 @@ run_ancova <- function(data, y, group, base, ref = NULL,
       sprintf("各组斜率为 %s。分组与基线交互 F(%d, %d) = %.3f，%s，可采用共同斜率模型。",
               paste(sprintf("%s %.4f", lvls, slopes_df$Group_Slope[seq_len(k_grp)]), collapse = "、"),
               pa$test$Df[2], pa$test$Res_Df[2], f_par, p_phrase(p_par)),
-      sprintf("基线每增加 1 单位，同组终点均值估计改变 %+.4f（%s）。控制基线后组间 F(%d, %d) = %.3f，%s，%s。",
+      sprintf("同组内，基线值每增加 1 个单位，终点值的平均变化量为 %+.4f（%s）。控制基线后组间 F(%d, %d) = %.3f，%s，%s。",
               pa$b, p_phrase(pa$p_b), k_grp - 1L, df_res, d1_anc[group, "F value"], p_phrase(p_anc),
-              if (p_anc < .05) "至少两组调整均值有差异" else "未见明确组间差异"),
+              if (p_anc < .05) "组间差异显著" else "组间差异不显著"),
       sprintf("基线固定在总均值 %.3f 时，各组调整均值为 %s。", x_bar, paste(means, collapse = "，")),
       .ancova_overlap(df, group, base),
-      paste0(if (k_grp > 2) "全部组对的 P 值按 Holm 法校正。" else "调整后组间差如下。",
+      paste0(if (k_grp > 2) "两两比较的 P 值按 Holm 法校正。" else "调整后组间差如下。",
              paste(pairs, collapse = "。"), "。"))
   }
   report_text <- paste(notes, collapse = "\n\n")
@@ -317,7 +316,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
   if (!is.null(wide_cols) && length(wide_cols) == 0L) wide_cols <- NULL
 
   if (!id %in% names(data) || anyNA(data[[id]]) || any(!nzchar(trimws(as.character(data[[id]]))))) {
-    stop("受试者编号缺失，请核对 ID，不能跨行猜测受试者。")
+    stop("编号列缺失或含空值，请核对编号。")
   }
   n_original <- length(unique(data[[id]]))
   if (anyDuplicated(c(id, between, if (is.null(wide_cols)) c(within, dv) else wide_cols))) {
@@ -331,7 +330,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     miss <- setdiff(req_cols, names(data))
     if (length(miss) > 0) stop("Missing columns: ", paste(miss, collapse = ", "))
 
-    if (anyDuplicated(data[[id]])) stop("宽表受试者编号重复，每人应只有一行。")
+    if (anyDuplicated(data[[id]])) stop("宽表中编号重复，每个编号应只占一行。")
     if (!all(vapply(data[wide_cols], is.numeric, logical(1)))) stop("各时点测量值须为数值型。")
     if (length(time_levels) && (length(time_levels) != length(wide_cols) || anyDuplicated(time_levels))) stop("时点标签须与测量列一一对应。")
     dw <- data[, req_cols, drop = FALSE]
@@ -356,10 +355,10 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     dl <- data[, req_cols, drop = FALSE]
     if (!is.numeric(dl[[dv]])) stop("重复测量结局须为数值型。")
     if (anyNA(dl[[within]]) || any(!nzchar(trimws(as.character(dl[[within]]))))) stop("时点缺失，请先核对时点。")
-    if (anyDuplicated(dl[c(id, within)])) stop("同一受试者在同一时点出现重复记录，请核查编号和时点。")
+    if (anyDuplicated(dl[c(id, within)])) stop("同一编号在同一时点有重复记录，请核查编号和时点。")
     if (!is.null(between)) {
       changed <- vapply(split(dl[[between]], dl[[id]]), function(v) length(unique(v[!is.na(v)])) > 1L, logical(1))
-      if (any(changed)) stop("同一受试者的组别发生变化，请核对编号 ", paste(names(changed)[changed], collapse = "、"))
+      if (any(changed)) stop("同一编号对应的组别发生变化，请核对编号 ", paste(names(changed)[changed], collapse = "、"))
     }
     dl[[id]] <- factor(dl[[id]])
     t_lvls <- if (!is.null(time_levels)) time_levels else if (is.factor(dl[[within]])) levels(dl[[within]]) else unique(as.character(dl[[within]]))
@@ -387,11 +386,11 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
 
   N_subj <- nrow(Y)
   k_time <- ncol(Y)
-  if (k_time < 2L || N_subj < 2L || any(!is.finite(Y))) stop("完整受试者或时点不足，或存在非有限测量值。")
+  if (k_time < 2L || N_subj < 2L || any(!is.finite(Y))) stop("完整记录或时点不足，或存在非有限测量值。")
   if (length(grp_vec) && (nlevels(grp_vec) < 2L || min(table(grp_vec)) < 2L)) {
-    stop("混合设计至少需要两个组且每组至少两例完整受试者。单组分析请清空组别列。")
+    stop("混合设计至少需要两个组，每组至少有两个对象完成全部测量。单组分析请清空组别列。")
   }
-  if (N_subj - max(1L, nlevels(grp_vec)) < k_time - 1L) stop("完整受试者不足，无法估计各时点差值的协方差。")
+  if (N_subj - max(1L, nlevels(grp_vec)) < k_time - 1L) stop("有完整测量记录的对象过少，无法估计各时点差值的协方差。")
   excluded_ids <- setdiff(as.character(data[[id]]), as.character(dw[[id]]))
 
   ## 1. Descriptive stats
@@ -669,7 +668,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
       d_mat <- do.call(cbind, pairs_list[show_idx])
       colnames(d_mat) <- pair_nms[show_idx]
       graphics::boxplot(d_mat, col = "#D8E6F2", border = .toolkit_palette$blue,
-                        ylab = "同一受试者两时点差值",
+                        ylab = "同一对象在两个时点的测量差值",
                         main = if (k_time == 2) "两时点的配对差值" else sprintf("(b) 差值方差对比 (Mauchly %s)", p_phrase(p_mauchly)))
       graphics::abline(h = 0, lty = 3, col = "grey50")
     } else {
@@ -698,9 +697,22 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     }
   }, width = if (is.null(between)) 10.2 else 7.6, height = 4.4)
 
-  notes <- sprintf("原有 %d 人，纳入 %d 人的 %d 次完整测量，因记录不完整排除 %d 人。%s",
-    n_original, N_subj, k_time, length(excluded_ids),
-    if (length(excluded_ids)) "如缺失与结局有关，完整个案分析可能有偏。" else "")
+  # 长表中同一对象可占多行，样本量按不同编号计算。
+  subject <- exam_subject(data)
+  count_subjects <- function(n) {
+    if (subject == "记录") return(sprintf("%d 个观测对象", n))
+    exam_count(n, subject)
+  }
+  included <- count_subjects(N_subj)
+  notes <- if (length(excluded_ids)) {
+    removed <- if (subject %in% c("患者", "学生", "受访者", "受试者")) {
+      paste(length(excluded_ids), "人")
+    } else count_subjects(length(excluded_ids))
+    sprintf("原有 %s，因记录不完整排除 %s。其余 %s 均有 %d 个时点的测量值。",
+            count_subjects(n_original), removed, included, k_time)
+  } else {
+    sprintf("共 %s，均有 %d 个时点的测量值。", included, k_time)
+  }
   sph <- if (k_time == 2L) "两个时点仅有一个配对差值，无需球形检验或自由度校正。" else
     sprintf("Mauchly 球形检验 W = %.4f，%s。%s", W_mauchly, p_phrase(p_mauchly),
       if (sph_needed) sprintf("时间及其交互项采用 Greenhouse-Geisser 校正，ε = %.4f。", eps_gg) else
@@ -721,7 +733,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
   change_note <- paste0("组内各时点作配对 t 检验，按 Bonferroni 法校正。", paste(changes, collapse = "。"), "。")
   if (is.null(between)) {
     notes <- c(notes, time_test, if (.p_val(rm_aov_df[[p_col]][effects == within_nm]) < .05)
-      "至少两个时点均值存在差异。" else "暂无充分证据表明均值随时间变化。", change_note)
+      "各时点均值差异显著。" else "各时点均值差异不显著。", change_note)
   } else {
     group_row <- rm_aov_df[effects == between, ]
     interaction <- grepl(":", effects)
@@ -733,10 +745,10 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
       a <- simple_group_df
       details <- if (g_count == 2L) sprintf("%s 的 %s 为 %+.3f（%s）", a$Time, a$Comparison, a$Mean_Diff, p_phrase(a$Bonferroni_P)) else
         sprintf("%s 组间 F = %.3f（%s）", a$Time, a$CrossSectional_t, p_phrase(a$Bonferroni_P))
-      notes <- c(notes, "各组变化轨迹有差异，分组、分时点比较简单效应。",
+      notes <- c(notes, "各组随时间的变化趋势不同，分别检验各组内的时间效应和各时点的组别效应。",
         change_note, paste0("各时点分别作组间比较，按时点数作 Bonferroni 校正。", paste(details, collapse = "。"), "。"))
     } else {
-      notes <- c(notes, paste0("未见各组变化轨迹有明显差异。",
+      notes <- c(notes, paste0("各组随时间的变化趋势无显著差异。",
         if (.p_val(group_row$P_uncorr) < .05) "跨时点平均水平存在组间差异。" else "跨时点平均水平的组间差异未达显著。",
         if (.p_val(rm_aov_df[[p_col]][effects == within_nm]) < .05) "总体均值随时点变化。" else "未见明确时间效应。"))
     }
@@ -757,7 +769,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     ),
     plots = plots,
     report_text = report_text,
-    meta = list(use_gg = sph_needed, epsilon_gg = eps_gg, n = N_subj, excluded = excluded_ids),
+    meta = list(use_gg = sph_needed, epsilon_gg = eps_gg, n = N_subj, included = included, excluded = excluded_ids),
     models = list(aov = mod_rm, mlm = fit_mlm)
   )
 }

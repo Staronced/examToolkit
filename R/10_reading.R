@@ -11,7 +11,7 @@ exam_brief <- function(res) {
     names(brief) <- paste("要点", seq_along(brief))
   }
   brief <- brief[!is.na(brief) & nzchar(brief)]
-  if (length(res$meta$excluded)) {
+  if (res$module %in% mv_modules && length(res$meta$excluded)) {
     removed <- paste0("去掉原数据第 ", paste(res$meta$excluded, collapse = "、"), " 行后分析。")
     brief <- c(样本 = removed, brief)
   }
@@ -25,7 +25,7 @@ exam_prose <- function(text) {
 
 # 换行样式由阅读模式决定。数值和单位保持在同一行，避免负号或小数部分折到下一行。
 answer_line <- function(text) {
-  pattern <- "(?<![A-Za-z0-9_])([+−-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?(?:%|°| ?(?:倍|例|人|组|项|类|个)|×[A-Za-z0-9_.]+)?)"
+  pattern <- "(?<![A-Za-z0-9_])([+−-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?(?:%|°| ?(?:倍|例|人|组|项|类|个|名|条|行|家|所|朵|天)|×[A-Za-z0-9_.]+)?)"
   safe <- htmltools::htmlEscape(exam_prose(text))
   marked <- gsub(pattern, '<span class="number">\\1</span>', safe, perl = TRUE)
   shiny::HTML(marked)
@@ -38,6 +38,7 @@ reader_button <- function(action, text, title = text, ...) {
 answer_section <- function(parts, mode, hidden = FALSE) {
   labels <- names(parts)
   if (is.null(labels)) labels <- rep("", length(parts))
+  labels[labels == "待判样品逐例结论"] <- "待判结果明细"
   # 每条方程、每个判别规则和每类成员均可独立标记。
   # 长段只在完整句子后换行，避免把小数与检验结果拆开。
   lines <- lapply(unname(parts), function(part) {

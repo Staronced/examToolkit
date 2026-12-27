@@ -218,8 +218,8 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
     p_grp_adj <- a3[g, "Pr(>F)"]
     ef <- ec$effects; ft <- ec$fit
     conditional <- if (!par_ok) ancova_conditional(df, g, covar, pa)
-    items <- sprintf("纳入 %d 例完整样本，剔除 %d 例。各组 %s 均值为 %s，组间 F = %.3f，%s。",
-      nrow(df), nrow(data) - nrow(df), covar, paste(sprintf("%s %.3f", lvls, grp_desc$Mean_Covar), collapse = "、"),
+    items <- sprintf("%s各组 %s 的均值为 %s，组间比较 F = %.3f，%s。",
+      .regression_sample(nrow(df), nrow(data)), covar, paste(sprintf("%s %.3f", lvls, grp_desc$Mean_Covar), collapse = "、"),
       bal$`F value`[1], p_phrase(bal$`Pr(>F)`[1]))
     if (!par_ok) {
       items <- c(items, conditional$note)
@@ -227,20 +227,20 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
       effects <- sprintf("%s 的组间差由 %+.3f 变为 %+.3f，标准误由 %.3f 变为 %.3f",
                          ef$Contrast, ef$Crude_Diff, ef$Adj_Diff, ef$Crude_SE, ef$Adj_SE)
       shifts <- if (any(ef$Crude_Diff * ef$Adj_Diff < 0)) {
-        "部分组间差调整后反向。"
+        "调整后，部分组间均值差的方向发生改变。"
       } else if (any(ef$Adj_SE > ef$Crude_SE)) {
-        "部分组对的标准误增大。"
-      } else "调整后各组对的标准误未增大。"
+        "调整后，部分组间均值差的标准误增大。"
+      } else "调整后，各组间均值差的标准误均未增大。"
       means <- sprintf("%s %.3f（95%% CI %.3f 至 %.3f）", lvls, adj_means$Adj_Mean, adj_means$CI_low, adj_means$CI_high)
       differences <- sprintf("%s 为 %+.3f（%s）", tukey_adj$Contrast, tukey_adj$Adj_Diff, p_phrase(tukey_adj$Tukey_HSD_P))
       items <- c(items,
         sprintf("各组斜率为 %s。平行性检验 F(%d, %d) = %.3f，%s，可采用共同斜率模型。",
           paste(sprintf("%s %.4f", lvls, sl$Group_Slope[seq_len(k)]), collapse = "、"),
           pa$test$Df[2], pa$test$Res_Df[2], pa$F, p_phrase(p_par)),
-        sprintf("共同斜率为各组离差积之和除以协变量离差平方和，即 %.4f / %.4f = %.4f。组内 %s 每增加 1，%s 均值估计改变 %+.4f（标准误 %.4f，%s）。",
+        sprintf("共同斜率为各组离差积之和除以协变量离差平方和，即 %.4f / %.4f = %.4f。同组内，%s 每增加 1 个单位，%s 的平均变化量为 %+.4f（标准误 %.4f，%s）。",
           sl$Lxy[k + 1L], sl$Lxx[k + 1L], pa$b, covar, y, pa$b, pa$se_b, p_phrase(pa$p_b)),
         sprintf("控制 %s 后，组别的 III 型检验 F = %.3f，%s，%s。%s。%s", covar,
-          a3[g, "F value"], p_phrase(p_grp_adj), if (p_grp_adj < .05) "至少两组调整均值有差异" else "尚无充分证据支持组间差异",
+          a3[g, "F value"], p_phrase(p_grp_adj), if (p_grp_adj < .05) "调整后的组间差异显著" else "调整后的组间差异不显著",
           paste(effects, collapse = "。"), shifts),
         sprintf("%s 固定于总均值 %.3f 时，调整均值为 %s。", covar, x_bar, paste(means, collapse = "，")),
         .ancova_overlap(df, g, covar),
@@ -249,8 +249,8 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
         items <- c(items, sprintf("将 %s 划为 %d 组，分组模型与连续模型的 AIC 分别为 %.2f 和 %.2f，残差标准差分别为 %.4f 和 %.4f。%s",
           covar, ec$cut$k, ft$AIC[3], ft$AIC[2], ft$Residual_SD[3], ft$Residual_SD[2],
           if (abs(ft$AIC[3] - ft$AIC[2]) < 2) "拟合差异较小，可优先保留连续信息。" else
-            if (ft$AIC[3] > ft$AIC[2]) "连续模型的 AIC 较低，切组会丢失组内梯度。"
-            else "分组模型的 AIC 较低，提示协变量与结局可能呈非线性关系。"))
+            if (ft$AIC[3] > ft$AIC[2]) "连续模型的 AIC 较低，分组会丢失组内差异的信息。"
+            else "分组模型的 AIC 较低，提示协变量与因变量可能呈非线性关系。"))
       }
     }
     report_text <- paste(items, collapse = "\n\n")
@@ -285,7 +285,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
     f1 <- factors[1]; f2 <- factors[2]
     cell_tab <- table(df[[f1]], df[[f2]])
     if (any(cell_tab == 0)) stop("存在空组合，完整析因交互项不可估计。请核查各因素编码及组合。")
-    if (all(cell_tab == 1)) stop("每个组合只有一例，交互模型无误差自由度。")
+    if (all(cell_tab == 1)) stop("每个水平组合只有一条记录，交互模型无误差自由度。")
     is_balanced <- length(unique(as.vector(cell_tab))) == 1L
 
     fml_fac <- stats::as.formula(paste(bt(y), "~", bt(f1), "*", bt(f2)))
@@ -318,7 +318,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
     p_int <- a3[int_term, "Pr(>F)"]
 
     # 保留原有分层检验，另用完整析因模型的合并误差检验各层简单效应。
-    # 某层每格只有一个样品时，仍可利用其他层的组内变异。
+    # 某层各水平组合均只有一条记录时，仍可利用其他层的组内变异。
     simple_at <- function(target, by, value) {
       part <- df[df[[by]] == value, , drop = FALSE]
       means <- tapply(part[[y]], part[[target]], mean)
@@ -361,8 +361,9 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
       graphics::legend("topleft", legend = paste0(f2, " = ", l2), col = pal, lwd = 2.3, pch = 19, bty = "n", cex = 0.85)
     }, width = 7.4, height = 4.6)
 
-    notes <- c(sprintf("%s 与 %s 构成 %d × %d 析因设计，每格有 %d 至 %d 例。%s",
-      f1, f2, nlevels(df[[f1]]), nlevels(df[[f2]]), min(cell_tab), max(cell_tab),
+    cell_size <- if (is_balanced) sprintf("均为 %d", min(cell_tab)) else sprintf("为 %d 至 %d", min(cell_tab), max(cell_tab))
+    notes <- c(sprintf("%s 与 %s 构成 %d × %d 析因设计，各水平组合的样本量%s。%s",
+      f1, f2, nlevels(df[[f1]]), nlevels(df[[f2]]), cell_size,
       if (is_balanced) "设计平衡，I 型与 III 型平方和相同。" else "设计不平衡，I 型平方和受入模顺序影响，以下按和为零编码作 III 型检验。"),
       sprintf("交互项 F(%d, %d) = %.3f，%s。", a3[int_term, "Df"], a3["Residuals", "Df"],
               a3[int_term, "F value"], p_phrase(p_int)))
@@ -447,7 +448,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
     if (!is.null(block)) {
       lv_g <- levels(df[[g]])
       graphics::plot(NA, xlim = c(0.7, length(lv_g) + 0.3), ylim = range(df[[y]]), xaxt = "n",
-                     xlab = g, ylab = y, main = sprintf("区组个体轨迹与处理均值 (%s + %s)", g, block))
+                     xlab = g, ylab = y, main = sprintf("各区组观测值与处理组均值 (%s + %s)", g, block))
       graphics::axis(1, at = seq_along(lv_g), labels = lv_g)
       for (b_lv in levels(df[[block]])) {
         sub_b <- df[df[[block]] == b_lv, , drop = FALSE]
@@ -457,7 +458,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
       }
       m_g <- grp_summary$Mean[match(lv_g, grp_summary$Group)]
       graphics::lines(seq_along(lv_g), m_g, col = .toolkit_palette$red, lwd = 3, type = "b", pch = 17, cex = 1.15)
-      graphics::legend("topright", c("区组/受试者个体", "处理组均值"), col = c("grey45", .toolkit_palette$red),
+      graphics::legend("topright", c("各区组观测值", "处理组均值"), col = c("grey45", .toolkit_palette$red),
                        lwd = c(1.1, 3), pch = c(19, 17), bty = "n", cex = 0.82)
     } else {
       graphics::boxplot(make_formula(y, bt(g)), data = df, col = "#D8E6F2",
@@ -473,7 +474,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
   eq <- if (is.null(block) && nlevels(df[[g]]) == 2L) ttest_glm_equivalence(df, y, g)
   means <- paste(sprintf("%s %.4g", grp_summary$Group, grp_summary$Mean), collapse = "，")
   notes <- c(
-    sprintf("共 %d 例，%s 各组原始均值为 %s。以 %s 为参照，哑变量系数表示各组相对参照组的均值差。",
+    sprintf("样本量为 %d。各组 %s 的原始均值为 %s。以 %s 为参照，哑变量系数表示其余各组与参照组的均值差。",
             nrow(df), y, means, levels(df[[g]])[1]),
     sprintf("%s%s 的组间检验 F(%d, %d) = %.3f，%s。模型残差标准误为 %.4f，R² = %.4f。",
             if (!is.null(block)) "控制区组后，" else "等方差模型中，",
@@ -489,7 +490,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
         if (eq$P_value[j] < .05) "两组均值有差异。" else "未见明确组间差异。"),
       if (!unequal) "成组 t 检验与哑变量回归的均值差、置信区间和 P 值相同，方差分析的 F = t²。")
   } else {
-    notes <- c(notes, if (p_g < .05) "至少两组均值有差异。" else "未见明确组间差异。")
+    notes <- c(notes, if (p_g < .05) "组间均值差异显著。" else "组间均值差异不显著。")
     if (!is.null(block)) {
       notes <- c(notes, sprintf("区组 %s 先入模，顺序检验 F(%d, %d) = %.3f，%s。控制区组后，残差标准误由 %.4f 变为 %.4f，R² 由 %.4f 变为 %.4f。",
         block, aov_g[block, "Df"], aov_g["Residuals", "Df"], aov_g[block, "F value"],

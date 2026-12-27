@@ -142,6 +142,8 @@ new_exam_res <- function(module, title, call_code = "", tables = list(),
 }
 
 .col_cn_map <- c(
+  样品一 = "对象一", 样品二 = "对象二", 代表样品 = "代表对象",
+  各类例数 = "各类规模", 最小类例数 = "最小类规模", 例数 = "数量", 训练例数 = "训练集大小",
   Term = "变量项 (Term)",
   Variable = "变量 (Variable)",
   Estimate = "估计值 (Estimate)",
@@ -215,7 +217,7 @@ new_exam_res <- function(module, title, call_code = "", tables = list(),
   Metric = "诊断指标 (Metric)",
   Formula_Ref = "参考公式 (Formula)",
   Cutoff = "当前界值 (Cutoff)",
-  Exceed_Count = "超标例数 (Exceed)",
+  Exceed_Count = "超标数 (Exceed)",
   Scenario = "敏感性情景 (Scenario)",
   N_used = "保留样本量 (N)",
   Max_Beta_Pct_Change = "系数最大变化 % (Max %Δβ)",
@@ -391,12 +393,20 @@ get_table_footnote <- function(tbl_name, res = NULL) {
     共同度与归属 = "共同度反映所保留公因子解释的方差比例。交叉载荷指一项在至少两个因子上达到所设阈值。斜交解须计入因子间相关。",
     极大似然拟合检验 = "原假设为指定因子数的模型足以重现总体相关结构。显著时结合残差、共同度及增加因子后的解释判断。",
     分类结果 = "类别编号只用于标记。轮廓系数越接近 1，归属通常越清晰。负值提示该对象可能更接近其他类。",
-    各法考核 = "错判率按已判样品计算。覆盖率为已判数除以应考核数。比较方法时同时检查未决和估计失败例数。",
+    各法考核 = "错判率按已归类的记录计算。覆盖率为已归类数除以应考核数。",
     实际与判定交叉表 = "每行是实际组别，每列是判定组别。二分类中按当前组序把第二组作为阳性。",
     训练集界值对照 = "各行均使用训练集的后验概率。按平均损失最小或两类错判率中较高者最小选界值。这里只供比较，不改变主规则。"
   )
   if (tbl_name %in% names(notes)) return(notes[[tbl_name]])
   ""
+}
+
+# 保留原表键供脚本索引，菜单和表题使用统一的显示名称。
+exam_table_titles <- function(keys) {
+  titles <- c(指定样品距离 = "指定对象间的距离", 待判样品结果 = "待判结果")
+  selected <- keys %in% names(titles)
+  keys[selected] <- titles[keys[selected]]
+  keys
 }
 
 #' Pretty console print method for exam_res
@@ -408,7 +418,7 @@ print.exam_res <- function(x, ...) {
     for (nm in names(x$tables)) {
       tbl <- x$tables[[nm]]
       if (!is.null(tbl) && is.data.frame(tbl) && nrow(tbl) > 0) {
-        cat(sprintf("--- %s ---\n", nm))
+        cat(sprintf("--- %s ---\n", exam_table_titles(nm)))
         show_df <- if (nrow(tbl) > 25) utils::head(tbl, 15) else tbl
         print(format_display_table(show_df), row.names = FALSE)
         if (nrow(tbl) > 25) cat(sprintf("... (共 %d 行，可用 View() 查看完整结果)\n", nrow(tbl)))
@@ -446,10 +456,11 @@ exam_view <- function(res) {
       next
     }
     entries <- if (action == 3L) res$tables else res$plots
-    item <- utils::menu(names(entries), title = actions[action])
+    titles <- exam_table_titles(names(entries))
+    item <- utils::menu(titles, title = actions[action])
     if (item == 0L) next
     if (action == 3L) {
-      utils::View(format_display_table(entries[[item]]), title = names(entries)[item])
+      utils::View(format_display_table(entries[[item]]), title = titles[item])
     } else {
       plot(res, which = item)
     }

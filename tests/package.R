@@ -34,3 +34,40 @@ for (res in list(pca, fa, cl, da, bayes, linear, diag_fit, glm_fit, ancova, rm_f
   stopifnot(inherits(res, "exam_res"), length(exam_brief(res)) > 0L, !anyNA(exam_brief(res)),
             is.character(exam_fragments(res)), length(res$tables) > 0L)
 }
+
+# 答案中的称呼、计数和行号要与原始数据对应。并列最高分按未舍入得分判断。
+brief <- exam_brief(pca)
+winner <- which.max(pca$tables$个体得分$PC1)
+stopifnot(grepl("名学生", brief["适用性"]),
+          grepl("整体成绩", brief["成分含义"]),
+          grepl(sprintf("第 %d 行的学生", winner), brief["综合评价"]),
+          !any(grepl("样品", c(brief, pca$report_text, exam_brief(cl), exam_fragments(cl)))))
+
+marks <- data.frame(学号 = c("A", "B", NA, "C", "D", "E"),
+                    数学 = c(NA, 60, 70, 65, 99, 99), 语文 = c(73, 67, 65, 85, 98, 98))
+attr(marks, "exam_file_rows") <- c(2, 4, 5, 6, 8, 10)
+rank_text <- function(data, id = NULL) {
+  result <- run_pca(data, names(data)[2:3], id_col = id, k = 1)
+  if (is.null(id)) stopifnot(identical(result$tables$个体得分$标识, c(4, 5, 6, 8, 10)))
+  exam_brief(result)[["综合评价"]]
+}
+stopifnot(grepl("第 8、10 行的学生", rank_text(marks)),
+          grepl("学号为 D、E 的学生", rank_text(marks, "学号")),
+          grepl("并列", rank_text(marks, "学号")))
+marks$学号[6] <- "D"
+stopifnot(grepl("第 8 行", rank_text(marks, "学号")), grepl("第 10 行", rank_text(marks, "学号")))
+marks$学号[6] <- NA
+stopifnot(grepl("第 10 行的学生", rank_text(marks, "学号")))
+names(marks) <- c("id", "x", "y")
+stopifnot(!grepl("学生|样品", rank_text(marks)))
+attr(marks, "exam_subject") <- "企业"
+stopifnot(grepl("第 8、10 行的企业", rank_text(marks)))
+stopifnot(grepl("心梗组", paste(exam_fragments(da), collapse = "")))
+
+# 重复测量的排除项是对象编号，不能把它解释为数据行号。
+stroke <- example_data("regression/stroke.csv")
+stroke$学号 <- 100L + seq_len(nrow(stroke))
+stroke$y_wk4[7] <- NA
+student_rm <- run_rm_anova(stroke, "学号", between = "group",
+                           wide_cols = c("baseline", "y_wk4", "y_wk8"))
+stopifnot(!any(grepl("第 107 行", exam_brief(student_rm))))

@@ -29,9 +29,9 @@
   y <- res$meta$y
   overall <- tb$model_fit
   slopes <- tb$coefficients[-1, ]
-  model <- sprintf("纳入%d例，%s的回归模型%s，%s。R²=%.4f，调整R²=%.4f。",
+  model <- sprintf("样本量为%d。以%s为因变量，回归模型的整体检验为%s，%s。R²=%.4f，调整R²=%.4f。",
     overall$N, y, .brief_f(overall$F_stat, overall$df1, overall$df2, overall$Overall_P),
-    if (.p_val(overall$Overall_P) < .05) "至少一个斜率不为零" else "整体回归未达显著",
+    if (.p_val(overall$Overall_P) < .05) "至少一个自变量的系数不为零" else "整体回归未达显著",
     overall$R2, overall$Adj_R2)
   eq <- paste(sprintf("%+.4g×%s", slopes$Estimate, slopes$Term), collapse = " ")
   equation <- sprintf("%s的拟合均值=%.4g %s。", y, tb$coefficients$Estimate[1], eq)
@@ -54,20 +54,19 @@
         .brief_f(f$F_value, f$Df, overall$df2, f$P_fmt)))
     }
   }
-  lines <- sprintf("%s %+.4g（%s，%s）", labels, slopes$Estimate,
+  lines <- sprintf("%s的系数为%+.4g（%s，%s）", labels, slopes$Estimate,
                    .brief_ci(slopes$CI_low, slopes$CI_high), .brief_p(slopes$P_fmt))
   coefficients <- .brief_items("系数", lines, 2L)
-  context <- if (nrow(slopes) == 1L) "估计系数为" else "其余变量固定时，偏回归系数为"
-  coefficients[] <- paste0(context, coefficients)
+  if (length(res$meta$x) > 1L) coefficients[] <- paste0("控制其余自变量后，", coefficients)
   selection <- tb$selection_summary
   selected <- selection[selection$Method == "逐步法 (P 值)", ]
-  stepwise <- if (NROW(selected)) sprintf("逐步法（%s）选出 %s。", selected$Criterion, selected$Selected)
+  stepwise <- if (NROW(selected)) sprintf("逐步法（%s）%s。", selected$Criterion, .selection_result(selected$Selected))
   pt <- res$meta$new_pt
   values <- vapply(pt, function(x) if (is.numeric(x)) sprintf("%.5g", x) else as.character(x), "")
   pred <- tb$prediction_CI_vs_PI
-  prediction <- sprintf("全模型在%s时预测%s为%.4g，均值%s，个体95%%预测区间[%.4g, %.4g]。%s",
+  prediction <- sprintf("当%s时，全模型对%s的预测值为%.4g。总体均值的95%%置信区间为[%.4g, %.4g]，单次新观测的95%%预测区间为[%.4g, %.4g]。%s",
     paste(names(values), values, sep = "=", collapse = "，"), y, pred$Fit[1],
-    .brief_ci(pred$Lower[1], pred$Upper[1]), pred$Lower[2], pred$Upper[2],
+    pred$Lower[1], pred$Upper[1], pred$Lower[2], pred$Upper[2],
     if (grepl("外推", res$report_text)) "此预测涉及外推。" else "")
   c(整体拟合 = model, 方程 = equation, .brief_items("分类因素", factor_notes), coefficients,
     筛选 = stepwise, 预测 = prediction)
@@ -95,9 +94,9 @@
   serial <- test("Durbin", "按当前行序，DW检验", "提示相邻残差相关", "未见明显一阶自相关")
   rows <- tb$all_obs_diagnostics
   top <- tb$top_influential[1, ]
-  flag <- sprintf("%d例中，%d例外学生化残差绝对值超过2，%d例高杠杆，%d例Cook距离超线。",
+  flag <- sprintf("共%d个观测点。外学生化残差绝对值超过2的有%d个，高杠杆点有%d个，Cook距离超过筛查线的有%d个。",
     nrow(rows), sum(rows$Flag_Rstudent), sum(rows$Flag_Leverage), sum(rows$Flag_Cook))
-  if (is.finite(top$Cooks_D)) flag <- paste0(flag, sprintf("第%s行Cook距离最大，为%.4g。", top$Row_Idx, top$Cooks_D))
+  if (is.finite(top$Cooks_D)) flag <- paste0(flag, sprintf("第%s行的Cook距离最大，为%.4g。", top$Row_Idx, top$Cooks_D))
   detail <- tb$删点系数与区间
   changes <- if (NROW(detail) > 0L) {
     reversal <- unique(detail$变量[detail$方向改变])
@@ -132,7 +131,7 @@
   f <- tab$anova_table
   treatment <- nrow(f) - 1L
   means <- paste(sprintf("%s %.3f", groups$Group, groups$Mean), collapse = "，")
-  description <- sprintf("共%d例，各组原始均值为%s，以%s为参考组。", sum(groups$N), means, groups$Group[1])
+  description <- sprintf("样本量为%d。各组原始均值为%s，参考组为%s。", sum(groups$N), means, groups$Group[1])
   if (NROW(eq)) {
     unequal <- isTRUE(eq$P_value[1] < .05)
     j <- if (unequal) 3L else 2L
@@ -141,12 +140,12 @@
                   if (unequal) "Welch t检验" else "等方差成组t检验"),
       组间差 = sprintf("%s为%+.4g，95%%CI [%s]，%s，%s。", eq$Note[j], eq$Diff_or_Effect[j],
                       sub(" ~ ", ", ", eq$CI_95[j], fixed = TRUE), eq$Stat[j], .brief_p(eq$P_value[j])),
-      结论 = if (eq$P_value[j] < .05) "两组均值存在统计学差异。" else "未发现两组均值有统计学差异。"))
+      结论 = if (eq$P_value[j] < .05) "两组均值差异显著。" else "两组均值差异不显著。"))
   }
   block <- tab$block_vs_noblock
   test <- sprintf("%s%s的组间检验%s，%s。", if (NROW(block)) "控制区组后，" else "", f$Term[treatment],
     .brief_f(f$F_value[treatment], f$Df[treatment], f$Df[treatment+1], f$P_fmt[treatment]),
-    if (.p_val(f$P_fmt[treatment]) < .05) "至少两组均值不同" else "未见明确组间差异")
+    if (.p_val(f$P_fmt[treatment]) < .05) "组间均值差异显著" else "未见明确组间差异")
   if (NROW(block)) {
     coefficients <- utils::tail(tab$dummy_coefficients, nrow(groups)-1L)
     contrasts <- sprintf("%s相对%s的调整差为%+.4g（%s，%s）", groups$Group[-1], groups$Group[1],
@@ -159,9 +158,9 @@
   pairs <- tab$tukey_hsd
   sig <- if (NROW(pairs)) which(.p_val(pairs$P_fmt) < .05)
   comparison <- if (length(sig)) {
-    paste0("Tukey校正后有差异的组对为", paste(sprintf("%s（差%+.3f，%s）", pairs$Contrast[sig], pairs$diff[sig],
+    paste0("Tukey校正后，以下组间均值差异显著。", paste(sprintf("%s（差%+.3f，%s）", pairs$Contrast[sig], pairs$diff[sig],
       .brief_p(pairs$P_fmt[sig])), collapse = "，"), "。")
-  } else if (NROW(pairs)) "Tukey校正后未见显著组对。"
+  } else if (NROW(pairs)) "Tukey校正后，各组两两比较的差异均不显著。"
   c(描述 = description, 单因素方差分析 = test, 两两比较 = comparison)
 }
 
@@ -169,7 +168,7 @@
   tab <- res$tables
   f <- tab$typeI_vs_typeIII
   design <- sprintf("采用%s×%s析因方差分析，%s，以III型平方和检验。", f$Term[1], f$Term[2],
-    if (length(unique(tab$cell_means$n)) == 1L) "各格样本量相等" else "各格样本量不等")
+    if (length(unique(tab$cell_means$n)) == 1L) "各水平组合的样本量相等" else "各水平组合的样本量不等")
   significant <- .p_val(f$Type_III_P[3]) < .05
   interaction <- sprintf("交互作用%s，%s。", .brief_f(f$Type_III_F[3], f$Df[3], f$Df[4], f$Type_III_P[3]),
     if (significant) "一个因素的效应随另一因素水平变化" else "未发现明确交互作用")
@@ -187,6 +186,7 @@
 .brief_cut <- function(res) {
   tab <- res$tables
   slope <- tab$continuous_coefficients[2, ]
+  response <- all.vars(stats::formula(res$models$continuous))[1]
   comparison <- tab$cut_vs_continuous
   f <- tab$cut_oneway_anova
   idx <- seq(1L, nrow(f), by = 2L)
@@ -195,8 +195,8 @@
   order_aic <- order(comparison$AIC)
   gap <- diff(comparison$AIC[order_aic[1:2]])
   choice <- if (order_aic[1] == 1) "连续形式" else comparison$Criterion[order_aic[1]]
-  c(连续模型 = sprintf("%s每增加1，结局均值估计改变%+.4g（%s，t=%.3f，%s），AIC=%.2f。",
-    slope$Term, slope$Estimate, .brief_ci(slope$CI_low, slope$CI_high), slope$t_value,
+  c(连续模型 = sprintf("%s每增加1个单位，%s的平均变化量为%+.4g（%s，t=%.3f，%s），AIC=%.2f。",
+    slope$Term, response, slope$Estimate, .brief_ci(slope$CI_low, slope$CI_high), slope$t_value,
     .brief_p(slope$P_value), comparison$AIC[1]),
     .brief_items("切组比较", groups, 2L),
     选择 = sprintf("%s的AIC最低，比次优模型低%.2f，%s。", choice, gap, if (gap < 2) "拟合差异较小" else
@@ -217,7 +217,7 @@
     slope_text <- paste0("各组", x, "的斜率为", paste(sprintf("%s %+.4g", rows$Group, rows$Group_Slope), collapse = "，"), "。")
     effects <- tab$协变量分层组间差
     if (!NROW(effects)) return(c(交互作用 = test, 组内斜率 = slope_text,
-                              比较范围 = "各组实测范围无共同交集，统一水平下的比较需要外推。"))
+                              比较范围 = "各组协变量的取值范围没有共同交集，在同一取值下比较需要外推。"))
     lines <- sprintf("%s=%.4g时%s为%+.4g（%s，Holm校正后%s）", x, effects$协变量值, effects$Contrast,
       effects$Adj_Diff, .brief_ci(effects$CI_low, effects$CI_high), .brief_p(effects$Holm_P))
     return(c(交互作用 = test, 组内斜率 = slope_text, .brief_items("条件组间差", lines, 2L)))
@@ -248,10 +248,10 @@
   }
   group_test <- sprintf("共同斜率为%+.4g，调整后组间%s，%s。", slopes$Group_Slope[k+1L],
     .brief_f(group_row$F_value, k-1L, pa$Res_Df + pa$Df, group_row$P_fmt),
-    if (.p_val(group_row$P_fmt) < .05) "至少两组调整均值不同" else "组间差异未达显著")
+    if (.p_val(group_row$P_fmt) < .05) "调整均值的组间差异显著" else "组间差异未达显著")
   lines <- sprintf("%s为%+.4g（%s%s%s）", pairs$Contrast, pairs$Adj_Diff, interval, correction, p)
   sensitivity <- if (NROW(tab$ancova_model_fit) == 3L) {
-    sprintf("连续与分组调整的AIC分别为%.2f和%.2f。", tab$ancova_model_fit$AIC[2], tab$ancova_model_fit$AIC[3])
+    sprintf("协变量按连续形式和分组形式入模时，AIC分别为%.2f和%.2f。", tab$ancova_model_fit$AIC[2], tab$ancova_model_fit$AIC[3])
   }
   c(平行性 = test, 协方差分析 = group_test, 调整均值 = condition, .brief_items("调整差", lines, 2L),
     协变量切组 = sensitivity)
@@ -268,7 +268,7 @@
   correction <- if (sph$Time_Levels == 2L) "两个时点无需球形检验。" else
     sprintf("Mauchly检验W=%.3f，%s，%s。", sph$Mauchly_W, .brief_p(sph$Mauchly_P),
       if (gg) sprintf("组内效应按GG校正（ε=%.3f）", sph$GG_epsilon) else "采用未校正结果")
-  design <- sprintf("纳入%d人的%d次完整测量，采用重复测量方差分析。%s", res$meta$n, sph$Time_Levels, correction)
+  design <- sprintf("对%s在%d个时点的测量值作重复测量方差分析。%s", res$meta$included, sph$Time_Levels, correction)
   p <- if (gg) within$P_GG else within$P_uncorr
   eps <- if (gg) res$meta$epsilon_gg else 1
   within_f <- function(i) .brief_f(within$F_value[i], round(within$Df[i]*eps, 2),
@@ -277,22 +277,22 @@
   if (multi) {
     main <- paste0(main, "组别主效应", .brief_f(between$F_value[1], between$Df[1], between$Df[2], between$P_uncorr[1]), "。")
     interaction <- sprintf("组别与时间交互%s，%s。", within_f(2),
-      if (.p_val(p[2]) < .05) "各组变化轨迹有差异" else "未见各组变化轨迹有明显差异")
+      if (.p_val(p[2]) < .05) "各组随时间的变化趋势不同" else "各组随时间的变化趋势无显著差异")
     if (.p_val(p[2]) >= .05) {
-      interpretation <- paste0(if (.p_val(p[1]) < .05) "各时点总体均值有差异。" else "未见明确时间效应。",
+      interpretation <- paste0(if (.p_val(p[1]) < .05) "各时点总体均值差异显著。" else "未见明确时间效应。",
                                if (.p_val(between$P_uncorr[1]) < .05) "跨时点平均水平有组间差异。" else "跨时点平均水平未见明确组间差异。")
       return(c(方法 = design, 交互作用 = interaction, 主效应 = main, 结论 = interpretation))
     }
   } else {
     interaction <- NULL
-    main <- paste0(main, if (.p_val(p[1]) < .05) "至少两个时点的均值有差异。" else "未见明确的时间效应。")
+    main <- paste0(main, if (.p_val(p[1]) < .05) "各时点均值差异显著。" else "未见明确的时间效应。")
   }
   # 每组前 k−1 行依次用其余各时点减去首时点，选取末次与首次的差。
   pair <- tab$simple_effects_time_by_group
   ix <- seq(sph$Time_Levels - 1L, nrow(pair), by = choose(sph$Time_Levels, 2L))
   labels <- if (multi) paste0(pair$Group[ix], " ") else ""
   changes <- sprintf("%s%+.4g（%s）", labels, pair$Mean_Diff[ix], .brief_p(pair$Paired_P_Bonf[ix]))
-  change <- paste0("末次较首次的平均变化为", paste(changes, collapse = "，"), "，配对检验采用Bonferroni校正。")
+  change <- paste0("末次与首次相比，平均变化量为", paste(changes, collapse = "，"), "，配对检验采用Bonferroni校正。")
   last <- if (multi) {
     row <- utils::tail(tab$simple_effects_group_by_time, 1L)
     estimate <- if (!is.na(row$Mean_Diff)) sprintf("%s为%+.4g", row$Comparison, row$Mean_Diff) else
