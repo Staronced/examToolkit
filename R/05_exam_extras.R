@@ -9,8 +9,50 @@
 
 # 样本量按模型实际采用的完整记录计算。
 .regression_sample <- function(n, total) {
-  if (n == total) return(sprintf("样本量为 %d。", n))
-  sprintf("剔除 %d 条有缺失值的记录后，有效样本量为 %d。", total - n, n)
+  if (n == total) return(sprintf("有效样本量为 %d。", n))
+  sprintf("剔除 %d 条含缺失值的记录后，有效样本量为 %d。", total - n, n)
+}
+
+# 组名自然衔接辅助函数，避免“A药组 组”“方案A 组”等重复称呼。
+.grp_label <- function(g) {
+  g <- as.character(g)
+  ifelse(grepl("(组|班|型|类)$|^方案", g), g, paste0(g, " 组"))
+}
+
+.fmt_num <- function(v) {
+  vapply(v, function(x) {
+    if (!is.finite(x)) return("NA")
+    if (x == 0 || abs(x) >= 0.001) sprintf("%.4f", x) else sprintf("%.4g", x)
+  }, character(1))
+}
+
+.split_pair <- function(contrast, levels = NULL) {
+  if (grepl(" - ", contrast, fixed = TRUE)) {
+    parts <- strsplit(contrast, " - ", fixed = TRUE)[[1]]
+    if (length(parts) == 2L) return(parts)
+  }
+  if (length(levels)) {
+    for (g1 in levels) {
+      prefix <- paste0(g1, "-")
+      if (startsWith(contrast, prefix)) {
+        g2 <- substring(contrast, nchar(prefix) + 1L)
+        if (g2 %in% levels) return(c(g1, g2))
+      }
+    }
+  }
+  parts <- strsplit(contrast, "-", fixed = TRUE)[[1]]
+  if (length(parts) == 2L) trimws(parts) else c(contrast, "")
+}
+
+.cmp_phrase <- function(g1, g2, diff) {
+  a <- .grp_label(g1)
+  b <- .grp_label(g2)
+  sp_b <- if (grepl("^[A-Za-z0-9]", b)) " " else ""
+  if (!is.finite(diff) || abs(diff) < 1e-12) {
+    return(sprintf("%s与%s%s几乎相等", a, sp_b, b))
+  }
+  word <- if (diff > 0) "高于" else "低于"
+  sprintf("%s%s%s%s", a, word, sp_b, b)
 }
 
 .unbt <- function(v) gsub("`", "", v)
@@ -191,22 +233,22 @@ run_variable_selection <- function(data, y, x, alpha_in = 0.05, alpha_out = 0.10
   s <- sel$summary[-1, , drop = FALSE]
   sets <- unique(s$Selected)
   agree <- if (length(sets) == 1L) {
-    sprintf("全部方法一致选出 %s。", sets)
+    sprintf("全部筛选方法一致选出 %s。", sets)
   } else {
     tab <- vapply(sets, function(v) {
       k <- s$Selected == v
-      paste0(s$Method[k], ifelse(grepl("最优子集", s$Method[k]), paste0("(", s$Criterion[k], ")"), ""), collapse = "、")
+      paste0(s$Method[k], ifelse(grepl("最优子集", s$Method[k]), paste0("（", s$Criterion[k], "）"), ""), collapse = "、")
     }, character(1))
-    paste0("各方法结果不完全一致：", paste(sprintf("%s → %s", tab, names(tab)), collapse = "；"), "。")
+    paste0("各方法结果不完全一致，分别为", paste(sprintf("%s选出 %s", tab, names(tab)), collapse = "，"), "。")
   }
   cp_txt <- if (!is.null(sel$best_subsets)) {
     b <- sel$best_subsets[which.min(sel$best_subsets$Cp), ]
-    sprintf("最优子集中 Cp 最小的模型为 %s（Cp = %.3f，接近参数个数 p+1 = %d 说明偏差小）。", b$Variables, b$Cp, b$Cp_Target)
+    sprintf("最优子集中 Mallows Cp 最小的模型为 %s（Cp = %.3f，越接近参数个数 p + 1 = %d 通常说明模型偏差越小）。", b$Variables, b$Cp, b$Cp_Target)
   } else ""
   paste0(
-    sprintf("变量筛选方法对比（α入 = %s，α出 = %s）：", format(alpha_in), format(alpha_out)), agree, cp_txt,
-    "P 值法的结果依赖所设阈值（α入应 ≤ α出，防止变量反复进出）；AIC 惩罚较轻、倾向保留较多变量，BIC 惩罚更重、倾向更简约的模型。",
-    "方法间不一致时，应结合调整 R²、Cp、AIC 等指标与专业意义综合确定最终模型，而不是机械采用某一种方法的输出。"
+    sprintf("在变量筛选对比中（引入阈值 α入 = %s，剔除阈值 α出 = %s），", format(alpha_in), format(alpha_out)), agree, cp_txt,
+    "P 值法的结果依赖所设阈值（需保持 α入 ≤ α出，防止变量反复进出）。赤池信息准则（AIC）对参数个数的惩罚较轻、倾向保留较多变量，贝叶斯信息准则（BIC）惩罚更重、倾向选择更简约的模型。",
+    "若各方法选出的变量不同，可结合调整 R²、Mallows Cp、AIC 和变量的实际含义选择模型。"
   )
 }
 
@@ -354,7 +396,7 @@ run_hw3_cut <- function(data, y, x, break_sets, ref_level = NULL, right = TRUE,
     graphics::par(mar = c(4.4, 4.4, 2.5, 1.2), las = 1, tcl = -0.3, mgp = c(2.4, 0.65, 0), cex = 0.9,
                   bg = .toolkit_palette$bg)
     graphics::plot(df[[x]], df[[y]], pch = 19, col = grDevices::adjustcolor(.toolkit_palette$grey, 0.45),
-                   xlab = x, ylab = y, main = sprintf("%s 连续形式 vs 分组形式的拟合 (AIC 最优：%s)", x, best))
+                   xlab = x, ylab = y, main = sprintf("%s 连续与分组拟合对比（AIC 最小为 %s）", x, best))
     xs <- seq(min(df[[x]]), max(df[[x]]), length.out = 200)
     nd <- stats::setNames(data.frame(xs), x)
     graphics::lines(xs, stats::predict(fit_c, nd), lwd = 2.4, col = .toolkit_palette$blue)
@@ -371,24 +413,33 @@ run_hw3_cut <- function(data, y, x, break_sets, ref_level = NULL, right = TRUE,
 
   slope <- tidy_lm_coefs(fit_c)[2, ]
   gap <- diff(sort(comp$AIC)[1:2])
+  slope_dir <- if (slope$Estimate > 0) "增加" else if (slope$Estimate < 0) "减少" else "基本不变"
+  slope_effect <- if (slope$Estimate == 0) {
+    sprintf("%s 的均值预计基本不变", y)
+  } else {
+    sprintf("%s 的均值预计%s %.4g 个单位", y, slope_dir, abs(slope$Estimate))
+  }
   schemes <- vapply(seq_along(aov_tabs), function(i) {
     a <- aov_tabs[[i]]
     means <- grp_tabs[[i]]
-    sprintf("%s，各组均值为 %s。组间 F(%d, %d) = %.3f，%s，AIC = %.3f。",
-            a$Scheme[1], paste(sprintf("%s %.4g", means$Group, means$Mean), collapse = "，"),
-            a$Df[1], a$Df[2], a$F_value[1], p_phrase(a$P_value[1]), comp$AIC[i+1L])
+    sprintf("按%s划分时，各组 %s 均值依次为 %s，组间方差分析 F(%d, %d) = %.3f，%s，%s，AIC = %.3f。",
+            a$Scheme[1], y, paste(sprintf("%s 组 %.4g", means$Group, means$Mean), collapse = "、"),
+            a$Df[1], a$Df[2], a$F_value[1], p_phrase(a$P_value[1]),
+            if (a$P_value[1] < .05) "各组均值存在统计学差异" else "各组均值差异无统计学意义",
+            comp$AIC[i + 1L])
   }, character(1))
   report_text <- paste(c(
-    sprintf("连续模型中，%s 每增加 1 个单位，%s 的平均变化量为 %+.4g（95%% CI %.4g 至 %.4g），t = %.3f，%s，AIC = %.3f。",
-      x, y, slope$Estimate, slope$CI_low, slope$CI_high, slope$t_value, p_phrase(slope$P_value), comp$AIC[1]),
-    paste0(if (auto_breaks) "按样本分位数分组，" else "采用指定切点分组，",
-      if (right) "切点归入较低组。" else "切点归入较高组。",
-      "各方案均以第一组为参照，截距为该组均值，哑变量系数为其余各组与第一组的均值差。"),
+    sprintf("在连续自变量线性模型中，%s 每增加 1 个单位，%s（斜率 b = %+.4g，95%% 置信区间 [%.4g, %.4g]，t = %.3f，%s，差异%s），赤池信息准则（AIC，数值越小通常拟合与简洁度平衡越好）为 %.3f。",
+      x, slope_effect, slope$Estimate, slope$CI_low, slope$CI_high, slope$t_value, p_phrase(slope$P_value),
+      if (slope$P_value < .05) "有统计学意义" else "无统计学意义", comp$AIC[1]),
+    paste0(if (auto_breaks) "分组方案按样本分位数自动划定，" else "分组方案按指定切点划定，",
+      if (right) "切点边界值归入较低组。" else "切点边界值归入较高组。",
+      "各分组模型均以第一组为参考组，截距对应参考组均值，其余哑变量系数表示对应组相对参考组的均值差。"),
     schemes,
-    sprintf("%s的 AIC 最小，与次优模型相差 %.3f。%s", best, gap,
-      if (gap < 2) "拟合差别较小，连续形式保留了组内信息。" else
-        if (grepl("连续", best)) "连续形式拟合更好，分组会丢失组内差异的信息。" else
-          "分组模型拟合更好，提示自变量与因变量之间可能存在非线性关系。")
+    sprintf("综合比较各模型的 AIC，%s 的 AIC 最小，比次优模型低 %.3f。%s", best, gap,
+      if (gap < 2) "两者 AIC 差值小于 2，拟合表现相近，建议优先保留连续变量形式以避免丢失组内信息。" else
+        if (grepl("连续", best)) "连续形式拟合明显更优，说明将连续变量强行切组会损失组内变异信息。" else
+          "分组形式拟合更优，提示自变量与因变量之间可能存在非线性关系。")
   ), collapse = "\n\n")
 
   new_exam_res(
@@ -515,7 +566,7 @@ plot_ancova_parallel <- function(df, y, g, x, pa) {
       graphics::lines(xs, sl$Y_Mean[i] + sl$Group_Slope[i] * (xs - sl$X_Mean[i]), col = pal[i], lwd = 1.6, lty = 2)
       graphics::lines(xs, sl$Common_Intercept[i] + pa$b * xs, col = pal[i], lwd = 2.4)
     }
-    graphics::legend("topleft", sprintf("%s：b_i = %.4f", lv, sl$Group_Slope[seq_len(k)]),
+    graphics::legend("topleft", sprintf("%s斜率 b_i = %.4f", .grp_label(lv), sl$Group_Slope[seq_len(k)]),
                      col = pal, lwd = 2.4, bty = "n", cex = 0.8,
                      title = sprintf("共同斜率 b = %.4f", pa$b), title.adj = 0)
   }, width = 7.6, height = 4.8)
@@ -529,11 +580,11 @@ ancova_conditional <- function(df, g, x, pa) {
   groups <- levels(df[[g]])
   lower <- max(tapply(df[[x]], df[[g]], min))
   upper <- min(tapply(df[[x]], df[[g]], max))
-  note <- sprintf("分组与 %s 的交互检验 F(%d, %d) = %.3f，%s。各组斜率分别为 %s。组间差随 %s 改变，采用含交互项的模型。",
+  note <- sprintf("分组与协变量 %s 的交互项检验结果为 F(%d, %d) = %.3f，%s，交互作用有统计学意义，各组斜率不平行（各组斜率依次为 %s）。此时组间均值差随 %s 取值不同而变化，应采用含交互项的模型在特定协变量水平下分别报告组间差。",
     x, pa$test$Df[2], pa$test$Res_Df[2], pa$F, p_phrase(pa$p),
-    paste(sprintf("%s %.4f", groups, pa$slopes$Group_Slope[seq_along(groups)]), collapse = "、"), x)
+    paste(sprintf("%s %.4f", .grp_label(groups), pa$slopes$Group_Slope[seq_along(groups)]), collapse = "、"), x)
   if (lower > upper) {
-    return(list(note = c(note, "各组协变量的取值范围没有共同交集，在同一取值下比较各组均值需要外推。")))
+    return(list(note = c(note, sprintf("各组协变量 %s 的实测取值范围没有共同交集，无法在观测范围内于同一协变量水平下直接比较各组均值，若强行比较将涉及外推。", x))))
   }
   at <- unique(c(lower, (lower + upper)/2, upper))
   fit <- pa$m_int
@@ -557,30 +608,36 @@ ancova_conditional <- function(df, g, x, pa) {
   }
   results <- do.call(rbind, lapply(at, compare_at))
   results$Holm_P <- stats::p.adjust(results$P_value, "holm")
-  details <- sprintf("%s = %.3f 时，%s 为 %+.3f（逐项 95%% CI %.3f 至 %.3f，校正后 %s）",
-    x, results$协变量值, results$Contrast, results$Adj_Diff, results$CI_low, results$CI_high, p_phrase(results$Holm_P))
+  details <- vapply(seq_len(nrow(results)), function(idx) {
+    pr <- .split_pair(results$Contrast[idx], groups)
+    sprintf("当 %s = %.3f 时，%s，组间差（%s）为 %+.3f（逐项 95%% 置信区间 [%.3f, %.3f]，Holm 校正后 %s），%s",
+            x, results$协变量值[idx], .cmp_phrase(pr[1], pr[2], results$Adj_Diff[idx]),
+            results$Contrast[idx], results$Adj_Diff[idx], results$CI_low[idx], results$CI_high[idx],
+            p_phrase(results$Holm_P[idx]),
+            if (results$Holm_P[idx] < .05) "差异有统计学意义" else "差异无统计学意义")
+  }, character(1))
   if (length(details) > 9L) details <- details[order(results$Holm_P)[1:6]]
   label <- if (nrow(results) > 9L) "以下列出校正 P 值最小的六项，完整结果见表。" else ""
-  note <- c(note, sprintf("各组 %s 的共同范围为 %.3f 至 %.3f。在两端及中点分别比较各组均值，对所有比较的 P 值作 Holm 校正。%s%s。",
+  note <- c(note, sprintf("各组协变量 %s 的共同观测范围为 %.3f 至 %.3f，在该范围的两端及中点分别比较各组均值，并对全部比较的 P 值作 Holm 多重校正。%s%s。",
                           x, lower, upper, label, paste(details, collapse = "。")))
   list(table = results, note = note)
 }
 
 .check_ancova <- function(df, y, g, x) {
   if (!is.numeric(df[[y]]) || !is.numeric(df[[x]]) || any(!is.finite(c(df[[y]], df[[x]])))) {
-    stop("结局与协变量须为有限数值。")
+    stop("因变量与协变量须为有限数值。")
   }
   if (nlevels(df[[g]]) < 2L) stop("完整样本须有至少两个组。")
   by_group <- split(df[[x]], df[[g]])
   constant <- names(by_group)[vapply(by_group, function(z) length(unique(z)) < 2, logical(1))]
-  if (length(constant)) stop("组内协变量没有变异，无法估计斜率。请检查 ", paste(constant, collapse = "、"))
+  if (length(constant)) stop("以下组内的协变量没有变异，无法估计斜率，请检查 ", paste(constant, collapse = "、"), "。")
   if (nrow(df) <= 2 * nlevels(df[[g]])) stop("交互模型没有剩余自由度，请检查样本量和分组。")
 }
 
 .ancova_overlap <- function(df, g, x) {
   if (any(tapply(df[[x]], df[[g]], min) > mean(df[[x]])) ||
       any(tapply(df[[x]], df[[g]], max) < mean(df[[x]]))) {
-    return("协变量总均值超出部分组的观测范围，相应调整均值涉及外推。")
+    return(sprintf("需注意，协变量 %s 的总体均值超出部分组的实测范围，对应组的调整均值涉及外推，解读时应谨慎。", x))
   }
   NULL
 }

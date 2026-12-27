@@ -12,7 +12,7 @@ exam_brief <- function(res) {
   }
   brief <- brief[!is.na(brief) & nzchar(brief)]
   if (res$module %in% mv_modules && length(res$meta$excluded)) {
-    removed <- paste0("去掉原数据第 ", paste(res$meta$excluded, collapse = "、"), " 行后分析。")
+    removed <- paste0("本次分析排除原表第 ", paste(res$meta$excluded, collapse = "、"), " 行。")
     brief <- c(样本 = removed, brief)
   }
   exam_prose(brief)

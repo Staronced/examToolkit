@@ -2,66 +2,66 @@
 .table_cn_labels <- c(
   model_fit = "模型整体拟合指标",
   coefficients = "回归系数、标准化系数 b* 与偏相关",
-  crude_vs_adjusted = "粗回归 vs 多因素调整（混杂检验）",
-  drop1_partial_F = "偏 F 检验 (drop1 Type II/III)",
+  crude_vs_adjusted = "单因素与多因素回归系数对比",
+  drop1_partial_F = "偏 F 检验（逐项删除）",
   backward_steps = "向后剔除步骤记录",
   model_comparison = "候选模型与 AIC 对比",
-  prediction_CI_vs_PI = "均数 95% CI vs 个体 95% PI",
+  prediction_CI_vs_PI = "总体均值的 95% 置信区间与个体的 95% 预测区间",
   descriptive_stats = "描述性统计量",
   correlation_matrix = "Pearson 相关系数矩阵",
   selection_summary = "变量筛选方法对比（向前 / 向后 / 逐步 / 最优子集）",
-  selection_steps_p = "P 值法筛选逐步记录（偏 F 检验）",
-  best_subsets = "最优子集回归：全部子集的调整 R²、Cp、AIC、BIC",
-  partial_cor_matrix = "偏相关系数矩阵（控制其余全部变量，同 ppcor::pcor）",
+  selection_steps_p = "变量进出模型的过程（偏 F 检验）",
+  best_subsets = "最优子集回归（调整 R²、Cp、AIC、BIC）",
+  partial_cor_matrix = "偏相关系数矩阵（控制其余变量）",
   partial_cor_p = "偏相关系数 P 值矩阵",
-  ttest_glm_equivalence = "两组比较：方差齐性 F 检验、t 检验与 GLM 等价",
-  common_slope_calc = "共同斜率手算：b = ΣLxy / ΣLxx，a_i = ȳ_i − b·x̄_i",
-  cut_vs_continuous = "连续变量：分组形式 vs 连续形式 (AIC 比较)",
-  cut_group_summary = "各切分方案的分组描述统计",
-  cut_oneway_anova = "单因素方差分析：以切分组别为因子 (lm(Y ~ 分组) 的 anova)",
+  ttest_glm_equivalence = "方差齐性检验及两组 t 检验与回归结果的对照",
+  common_slope_calc = "共同斜率和各组截距的计算",
+  cut_vs_continuous = "连续变量分组前后的 AIC 比较",
+  cut_group_summary = "不同切点下的各组描述统计",
+  cut_oneway_anova = "连续变量分组后的单因素方差分析",
   cut_dummy_coefficients = "分组形式的哑变量系数",
   continuous_coefficients = "连续形式的回归系数",
-  assumption_tests = "四大回归假设数值检验汇总",
+  assumption_tests = "回归假设检验汇总",
   thresholds_summary = "异常值与强影响点判断阈值（参考课件标准）",
-  flagged_points = "超阈值异常 / 高杠杆 / 强影响点清单",
-  top_influential = "Cook 距离排名前列观测",
+  flagged_points = "异常值、高杠杆点和强影响点清单",
+  top_influential = "Cook 距离最大的观测点",
   sensitivity_deletion = "强影响点剔除前后敏感性分析",
   collinearity_vif = "多重共线性 VIF 与容忍度",
-  robust_HC3_vs_OLS = "OLS vs 稳健标准误 (HC) 对比",
+  robust_HC3_vs_OLS = "普通标准误与稳健标准误（HC）对比",
   wls_coefficients = "加权最小二乘 (WLS) 系数估计",
-  ridge_comparison = "岭回归 (Ridge GCV 最优 λ) 对比",
-  all_obs_diagnostics = "全量观测诊断明细表",
+  ridge_comparison = "岭回归与普通最小二乘回归对比",
+  all_obs_diagnostics = "全部观测点的诊断结果",
   group_summary = "各组描述统计（含协变量组均值）",
   type3_anova = "Type III 方差分析表",
   adjusted_means = "调整后均值与 95% CI（协变量固定于总均值）",
-  adjusted_tukey_pairwise = "调整后均值多重比较（Bonferroni / Tukey / Šidák / Scheffé / Dunnett / Tamhane T2）",
-  adjusted_multiple_comparisons = "调整后均值多重比较（Bonferroni / Tukey / Šidák / Scheffé / Dunnett / Tamhane T2）",
+  adjusted_tukey_pairwise = "调整后均值的多重比较",
+  adjusted_multiple_comparisons = "调整后均值的多重比较",
   model_coefficients = "GLM 模型系数估计",
-  parallelism_test = "① 平行性检验：共同斜率 vs 各组斜率",
-  group_slopes = "② 各组斜率与共同斜率手算（b = ΣLxy / ΣLxx）",
-  ancova_effect_compare = "③ 调整前后组间差对比（粗差 → 调整差）",
-  ancova_model_fit = "模型拟合对比：未调整 / 协变量连续 / 协变量切组",
-  typeI_vs_typeIII = "Type I 顺序平方和 vs Type III 偏平方和",
-  cell_means = "析因各格子均值与标准差",
-  simple_effects = "交互显著后简单效应拆解",
+  parallelism_test = "斜率平行性检验（组别与协变量的交互作用）",
+  group_slopes = "各组斜率与共同斜率的计算",
+  ancova_effect_compare = "调整协变量前后的组间差异",
+  ancova_model_fit = "协变量不同处理方式下的模型拟合对比",
+  typeI_vs_typeIII = "Ⅰ 型顺序平方和与 Ⅲ 型偏平方和",
+  cell_means = "各因素水平组合的均值与标准差",
+  simple_effects = "简单效应检验",
   sum_contrast_coefs = "效果编码 (contr.sum) 模型系数",
   treatment_contrast_coefs = "参考编码 (contr.treatment) 模型系数",
   anova_table = "方差分析表",
   dummy_coefficients = "哑变量系数与 95% CI",
   block_vs_noblock = "纳入区组前后误差与 R² 对比",
   tukey_hsd = "Tukey HSD 事后两两比较",
-  design_matrix_head = "哑变量设计矩阵预览 (前8行)",
+  design_matrix_head = "哑变量设计矩阵（前 8 行）",
   group_descriptive = "各组基线 / 终点 / 差值描述统计",
-  unadjusted_vs_diff_tests = "未校正终点 vs 差值法 vs 基线均衡性检验",
-  parallelism_and_slopes = "平行性检验：各组独立斜率对比",
+  unadjusted_vs_diff_tests = "基线值、终点值与变化量的组间比较",
+  parallelism_and_slopes = "斜率平行性检验与各组斜率",
   ancova_coefficients = "ANCOVA 平行模型系数",
   centered_coefficients = "基线中心化后模型系数",
-  type1_vs_drop1_comparison = "Type I 顺序效应 vs drop1 偏检验",
-  adjusted_pairwise_diff = "组间校正均值差值与 95% CI",
+  type1_vs_drop1_comparison = "Ⅰ 型顺序检验与偏 F 检验",
+  adjusted_pairwise_diff = "校正均值的组间差与 95% 置信区间",
   sphericity_test = "Mauchly 球形检验与 GG/HF ε",
   rm_anova_table = "重复测量方差分析总表（含 GG/HF 校正 P）",
-  simple_effects_time_by_group = "简单效应：同组内各时点比较 (time | group)",
-  simple_effects_group_by_time = "简单效应：同时点各组间比较 (group | time)"
+  simple_effects_time_by_group = "简单效应（同一组内比较各时点）",
+  simple_effects_group_by_time = "简单效应（同一时点比较各组）"
 )
 
 .label_for <- function(nm) {
@@ -103,10 +103,10 @@
     mf <- r$tables$model_fit
     pr <- r$tables$prediction_CI_vs_PI
     return(list(
-      list(title = paste0("有效样本 N (剔除缺失: ", mf$Dropped_NA, ")"), value = as.character(mf$N), color = "primary", icon = "users"),
+      list(title = if (mf$Dropped_NA > 0) sprintf("样本量（因缺失排除 %d 条）", mf$Dropped_NA) else "样本量", value = as.character(mf$N), color = "primary", icon = "users"),
       list(title = sprintf("决定系数 R² (校正 %.4f)", mf$Adj_R2), value = sprintf("%.4f", mf$R2), color = "info", icon = "chart-line"),
-      list(title = sprintf("模型检验 (F=%.2f, s=%.3f)", mf$F_stat, mf$Residual_SD), value = p_phrase(mf$Overall_P), color = .sig_color(mf$Overall_P), icon = "check"),
-      list(title = sprintf("PI / CI 宽度比 (预测 %.3f)", pr$Fit[1]), value = sprintf("%.2f 倍", pr$Width_Ratio_PI_CI[2]), color = "warning", icon = "arrows-alt-h")
+      list(title = sprintf("整体检验（F = %.2f，残差标准差 %.3f）", mf$F_stat, mf$Residual_SD), value = p_phrase(mf$Overall_P), color = .sig_color(mf$Overall_P), icon = "check"),
+      list(title = sprintf("预测区间与置信区间宽度比（预测值 %.3f）", pr$Fit[1]), value = sprintf("%.2f 倍", pr$Width_Ratio_PI_CI[2]), color = "warning", icon = "arrows-alt-h")
     ))
   }
   if (mod == "hw2") {
@@ -118,17 +118,17 @@
     sens <- r$tables$sensitivity_deletion[-1, , drop = FALSE]
     any_flip <- any(sens$Sig_Flip_Vars != "无(显著性未反转)", na.rm = TRUE)
     change <- sens$Max_Beta_Pct_Change[is.finite(sens$Max_Beta_Pct_Change)]
-    change_label <- if (length(change)) sprintf("最大系数变化 %.1f%%", max(change)) else "无可比相对变化"
+    change_label <- if (length(change)) sprintf("系数最大变化 %.1f%%", max(change)) else "无法计算相对变化"
     return(list(
-      list(title = sprintf("超 Cook 阈值点数 (|t|>2: %d例)", n_out), value = paste0(n_cook, " 例"),
+      list(title = "Cook 距离超界 / 外学生化残差绝对值 > 2", value = sprintf("%d 个 / %d 个", n_cook, n_out),
            color = if (n_cook > 0) "danger" else "success", icon = "exclamation-triangle"),
       list(title = paste("删点后 P 值 ·", change_label),
            value = if (!nrow(sens)) "无法比较" else if (any_flip) "跨过 0.05" else "未跨 0.05",
            color = if (any_flip) "warning" else "info", icon = "balance-scale"),
-      list(title = "最大多重共线性 VIF",
+      list(title = "最大方差膨胀因子（VIF）",
            value = if (is.na(max_vif)) "单变量" else sprintf("%.2f", max_vif),
            color = if (!is.na(max_vif) && max_vif >= 10) "danger" else "info", icon = "project-diagram"),
-      list(title = sprintf("样本量 N (最大 Cook = %.4f)", r$tables$top_influential$Cooks_D[1]),
+      list(title = sprintf("样本量（最大 Cook 距离 %.4f）", r$tables$top_influential$Cooks_D[1]),
            value = as.character(nrow(r$tables$all_obs_diagnostics)),
            color = "primary", icon = "microscope")
     ))
@@ -138,7 +138,7 @@
     return(list(
       list(title = "样本量", value = r$meta$n, color = "primary", icon = "users"),
       list(title = "斜率平行性", value = p_phrase(r$meta$par_p), color = "warning", icon = "sliders-h"),
-      list(title = "解读依据", value = "交互模型", color = "info", icon = "chart-line"),
+      list(title = "解读依据", value = "含交互项的模型", color = "info", icon = "chart-line"),
       list(title = "组间比较", value = if (is.null(comparisons)) "无共同范围" else "按协变量取值", color = "primary", icon = "layer-group")
     ))
   }
@@ -150,7 +150,7 @@
       overall <- r$tables$type1_vs_drop1_comparison[3, ]
       return(list(
         list(title = "斜率平行性", value = p_phrase(par_p), color = "info", icon = "sliders-h"),
-        list(title = "未校正终点总检验", value = p_phrase(un$P_fmt[2]), color = "primary", icon = "exchange-alt"),
+        list(title = "未调整基线的终点组间检验", value = p_phrase(un$P_fmt[2]), color = "primary", icon = "exchange-alt"),
         list(title = sprintf("校正后组间 F = %.3f", overall$F_value),
              value = p_phrase(overall$P_fmt), color = .sig_color(overall$P_fmt), icon = "chart-line"),
         list(title = "Holm 校正后 P < 0.05", value = sprintf("%d / %d 对", sum(pairs$Holm_P < .05), nrow(pairs)),
@@ -209,8 +209,13 @@
   }
   fit_main <- r$models[[1]]
   sm3 <- summary(fit_main)
+  design <- if (mod == "hw3_factorial") {
+    "析因设计"
+  } else if (!is.null(r$tables$block_vs_noblock)) {
+    "随机区组设计"
+  } else "单因素模型"
   list(
-    list(title = "模型类型", value = sub("hw3_", "", mod), color = "primary", icon = "cubes"),
+    list(title = "模型类型", value = design, color = "primary", icon = "cubes"),
     list(title = sprintf("决定系数 R² (校正 %.4f)", sm3$adj.r.squared), value = sprintf("%.4f", sm3$r.squared), color = "info", icon = "chart-bar"),
     list(title = sprintf("残差标准误 s (df = %d)", stats::df.residual(fit_main)), value = sprintf("%.4f", sm3$sigma), color = "success", icon = "bullseye"),
     list(title = "有效样本量 N", value = as.character(stats::nobs(fit_main)), color = "navy", icon = "users")
@@ -221,15 +226,15 @@
   diag_4panel     = "回归诊断四联图",
   diag_influence  = "异常值 / 高杠杆 / 强影响点诊断图",
   diag_ridge      = "岭迹图与 GCV 曲线",
-  hw1_effects     = "标准化系数与混杂调整前后系数对比",
-  hw1_ci_pi       = "均数 95% CI 与个体 95% PI",
-  hw3_parallel    = "平行性检验：各组斜率（虚线）vs 共同斜率（实线）",
-  hw4_parallel    = "平行性检验：各组斜率（虚线）vs 共同斜率（实线）",
+  hw1_effects     = "标准化回归系数与调整前后的回归系数",
+  hw1_ci_pi       = "总体均值的置信区间与个体的预测区间（95%）",
+  hw3_parallel    = "各组斜率（虚线）与共同斜率（实线）",
+  hw4_parallel    = "各组斜率（虚线）与共同斜率（实线）",
   hw3_adj_means   = "调整前后各组均值与 95% CI",
   hw3_group       = "各组分布 / 区组轨迹",
   hw3_interaction = "析因交互作用图",
-  hw3_cut         = "连续形式 vs 分组形式拟合曲线",
-  hw4_ancova      = "ANCOVA：未校正与校正比较",
+  hw3_cut         = "连续变量分组前后的拟合曲线",
+  hw4_ancova      = "调整基线前后的组间比较",
   hw4_rm          = "重复测量均值轨迹与差值方差"
 )
 
@@ -355,28 +360,28 @@ exam_ui <- function() dashboardPage(
               column(6, numericInput("hw1_alpha", "剔除阈值 α出", value = 0.10, min = 0.01, max = 0.50, step = 0.01))
             ),
             textInput("hw1_prediction", "预测点（按自变量顺序，留空用均值或参考组）", placeholder = "例如 52,24"),
-            div(class = "cfg-hint", "用于向前 / 向后 / 逐步法；课堂常用 α入 = 0.10、α出 = 0.15（α入 ≤ α出）。")
+            div(class = "cfg-hint", "按 P 值筛选变量时，低于引入阈值才考虑加入，高于剔除阈值才考虑移出。课堂常用的两个阈值分别为 0.10 和 0.15。")
           ),
           conditionalPanel(
             "input.module == 'hw2'",
             .sel("hw2_id", "观测 ID 列（可选）", choices = c("(使用行号)" = "")),
             .sel("hw2_hc", "稳健标准误类型", choices = c("HC3", "HC0", "HC1", "HC2"), selected = "HC3"),
             textInput("hw2_exclude", "排除观测行号", value = "", placeholder = "如 149,150"),
-            div(class = "cfg-hint", "也可在「强影响点明细」页勾选行后一键剔除重算。")
+            div(class = "cfg-hint", "也可以运行后在“影响点”页选中要排除的行，再点“剔除选中行并重跑”。")
           ),
           conditionalPanel(
             "input.module == 'hw3'",
             div(class = "seg", radioGroupButtons("hw3_mode", "分析类型",
-                choices = c("一般线性模型" = "glm", "连续变量分组 vs 连续" = "cut"), selected = "glm", size = "sm")),
+                choices = c("一般线性模型" = "glm", "分组前后比较" = "cut"), selected = "glm", size = "sm")),
             .sel("hw3_y", "因变量 Y")
           ),
           conditionalPanel(
             "input.module == 'hw3' && input.hw3_mode == 'cut'",
             .sel("hw3_cutx", "要切分的连续变量 X"),
-            textInput("hw3_breaks", "切点（多套方案用分号分隔；留空 = 自动按中位数 / 三分位数）", value = "", placeholder = "例：24 ; 24,28"),
+            textInput("hw3_breaks", "切点（同一方案用逗号分隔，多套方案用分号分隔）", value = "", placeholder = "如 24; 24,28"),
             div(class = "seg", radioGroupButtons("hw3_right", "区间闭合",
                 choices = c("(a, b]  右闭" = "TRUE", "[a, b)  左闭" = "FALSE"), selected = "TRUE", size = "sm")),
-            div(class = "cfg-hint", "此模式无需选择分类因子：按切点把 X 分组，以组别为因子做单因素方差分析（lm(Y ~ 分组)），再与 X 作连续变量的模型比较 AIC。")
+            div(class = "cfg-hint", "留空时分别按中位数分两组、按三分位数分三组。结果会列出各组的均值，并用 AIC 比较分组前后的模型。")
           ),
           conditionalPanel(
             "input.module == 'hw3' && input.hw3_mode == 'glm'",
@@ -392,7 +397,7 @@ exam_ui <- function() dashboardPage(
               conditionalPanel("input.hw3_covcut == 'manual'",
                 textInput("hw3_covcut_breaks", "协变量切点（逗号分隔）", value = "", placeholder = "例：45, 60"))
             ),
-            div(class = "cfg-hint", "选 2 个因子 → 析因设计；1 个因子 + 区组 → 随机区组；1 个因子 + 协变量 → 协方差分析（平行性检验 → 共同斜率 → 调整前后对比 → 调整后均值；可选协变量切组对比）；1 个两水平因子 → 附 t 检验等价对照。")
+            div(class = "cfg-hint", "析因设计选两个分类因子。随机区组设计选一个因子和区组变量。要调整基线等连续变量，选一个因子和连续协变量。")
           ),
           conditionalPanel(
             "input.module == 'hw4_ancova'",
@@ -417,7 +422,7 @@ exam_ui <- function() dashboardPage(
               .sel("rm_dv", "结局变量"),
               .sel("rm_within", "时点 / 条件变量"),
               textInput("rm_time_levels", "时点顺序（逗号分隔，可选）", placeholder = "按原始值填写，如 0,3,6"),
-              div(class = "cfg-hint", "留空使用因子水平或首次出现的顺序。")
+              div(class = "cfg-hint", "留空时按因子水平排序。其他类型按时点在数据中首次出现的顺序排列。")
             )
           ),
 
@@ -452,7 +457,7 @@ exam_ui <- function() dashboardPage(
             tabPanel(
               title = "影响点", value = "obs",
               box(
-                title = "观测级诊断：残差 / 学生化残差 / 杠杆值 / Cook's D（勾选行后可剔除并重算）",
+                title = "各观测点的残差、杠杆值和 Cook 距离",
                 width = 12, status = NULL, maximizable = TRUE, collapsible = FALSE,
                 footer = uiOutput("obs_footnote_ui"),
                 fluidRow(
@@ -575,7 +580,7 @@ exam_server <- function(input, output, session) {
   })
   output$working_note <- renderUI({
     if (is.null(working())) return(NULL)
-    div(class = "cfg-hint mt-2", "使用含派生列的数据，切换方法时自动保留。",
+    div(class = "cfg-hint mt-2", "已把上一步的结果加入数据，切换方法后可以继续使用。",
         actionButton("restore_original", "恢复最初数据", class = "btn-xs btn-soft mt-1"))
   })
   observeEvent(input$restore_original, working(NULL))
@@ -587,12 +592,12 @@ exam_server <- function(input, output, session) {
     d <- cur_data()
     hint <- switch(basename(source_name()),
       "six.csv" = "V1–V5 依次为数学、物理、化学、语文、英语。V6 在主成分课件中为信息技术，因子作业中为政治。",
-      "hs.csv" = "本例按 x1–x9 分析，按高载荷核对视觉空间、语言理解和加工速度。",
-      "data1.sav" = "day 是日期编号。请确认是否只分析三项污染指标。",
-      "data2.sav" = "问卷降维请保留原码，核对反向题和评分方向。相关阵按数值编码计算。",
-      "data3.sav" = "初选三项直接测量。EI、AI 是比值，EX、ECX 为类别，纳入前请核对题意。",
-      "data4.sav" = "g 是三组标签。若要做判别，请将它从指标中排除。",
-      "data5.sav" = "请用值标签核对心梗与对照的组序。")
+      "hs.csv" = "选 x1–x9。看每个因子在哪些测验上的载荷较大，再判断它反映视觉空间、语言理解还是加工速度。",
+      "data1.sav" = "day 是日期编号。分析污染物时，只选 i_tsp、i_so2 和 i_nox。",
+      "data2.sav" = "分析问卷时，在“SPSS 值标签”选“保留原始编码”。如果有反向题，先按题意统一计分方向。",
+      "data3.sav" = "已选三项直接测量值 EC、EK、EZ。EI、AI 是比值，EX、ECX 是分类变量。",
+      "data4.sav" = "做判别分析时，把 g 放在“已知分组”中，其他测量值放在“分析指标”中。",
+      "data5.sav" = "两组判别时，若心梗为阳性，按对照组、心梗组的顺序填写组别。")
     known <- input$data_src == "sample" || grepl("2023年应用多元分析考试数据", source_name(), fixed = TRUE)
     div(class = "cfg-hint mt-1",
         if (input$data_src == "sample" && !course_examples()) span("模拟数据 · "),
@@ -642,7 +647,7 @@ exam_server <- function(input, output, session) {
     positive <- if (input$module == "classify") exam_maybe(input$classify_positive) else NULL
     label <- exam_dictionary(d)
     key <- label$值标签[label$变量 == g]
-    div(class = "cfg-hint mt-1", "当前组序 ", paste(head(levels_g, 8), collapse = " → "),
+    div(class = "cfg-hint mt-1", "组别顺序为 ", paste(head(levels_g, 8), collapse = " → "),
         if (length(levels_g) > 8) " …", if (nzchar(key)) paste0("（", key, "）"),
         if (length(levels_g) == 2L && (input$module == "da" || identical(input$classify_method, "logistic"))) {
           paste0("。阳性组为 ", if (is.null(positive)) levels_g[2] else positive, "，请按题意核对。")
@@ -710,7 +715,7 @@ exam_server <- function(input, output, session) {
     y <- choose(c("glu", "glucose", "post", "SBP下降值_mmHg"), tail(outcome, 1))
     if (length(scores) && (!length(y) || y %in% attr(d, "exam_score_inputs"))) y <- ""
     predictors <- if (length(scores)) scores else head(setdiff(original_x, y), if ("hba1c" %in% x) 4 else 3)
-    updateSelectInput(session, "reg_y", choices = c("请选择独立结局" = "", num), selected = y)
+    updateSelectInput(session, "reg_y", choices = c("请选择因变量" = "", num), selected = y)
     updateSelectizeInput(session, "reg_x", choices = fields,
                          selected = predictors)
     updateSelectInput(session, "hw2_id", choices = c("使用行号" = "", cols), selected = id)
@@ -820,7 +825,7 @@ exam_server <- function(input, output, session) {
     req(r, r$module == "hw2")
     if (input$obs_filter == "flagged") {
       tb <- r$tables$flagged_points
-      if (is.null(tb) || nrow(tb) == 0) return(data.frame(提示 = "未检出超阈值异常或强影响点。"))
+      if (is.null(tb) || nrow(tb) == 0) return(data.frame(提示 = "没有观测点超过当前的筛查界值。"))
       tb
     } else {
       d <- r$tables$all_obs_diagnostics
@@ -834,7 +839,7 @@ exam_server <- function(input, output, session) {
     sel <- input$obs_diag_dt_rows_selected
     tb <- obs_table_displayed()
     if (length(sel) == 0 || !("Row_Idx" %in% names(tb))) {
-      showNotification("请先在表格中点击选中要剔除的样本行。", type = "warning")
+      showNotification("请在表格中点选要剔除的行。", type = "warning")
       return()
     }
     picked_rows <- tb$Row_Idx[sel]
@@ -843,7 +848,7 @@ exam_server <- function(input, output, session) {
     new_str <- paste(new_ex, collapse = ",")
     updateTextInput(session, "hw2_exclude", value = new_str)
     if (!run_current_analysis(exclude_override = new_str)) return()
-    showNotification(paste("已剔除 Row:", new_str, "并完成敏感性重算"), type = "message")
+    showNotification(paste0("已剔除第 ", new_str, " 行并重新拟合模型。"), type = "message")
   })
 
   observeEvent(input$reset_exclude_btn, {
@@ -875,7 +880,7 @@ exam_server <- function(input, output, session) {
     if (is.null(augmented)) return(NULL)
     div(class = "ready-hint",
         actionButton("use_result", "加入当前数据", class = "btn-sm btn-soft mr-2"),
-        sprintf("按文件行号追加 %d 列，保留缺失及排除行。可以切换方法做下一问，原文件保持不变。",
+        sprintf("将按原表行号加入 %d 列结果，未参与分析的行留空。原文件保持不变。",
                 ncol(augmented) - ncol(cur_data())))
   })
   observeEvent(input$use_result, {
@@ -888,7 +893,7 @@ exam_server <- function(input, output, session) {
 
   output$code_ui <- renderUI({
     r <- res_store()
-    if (!up_to_date()) return(p("按当前设置运行后生成复算脚本。", class = "text-muted"))
+    if (!up_to_date()) return(p("运行分析后，这里会显示复现本次结果的 R 代码。", class = "text-muted"))
     tags$pre(id = "code_text_block", class = "code-pre", r$call_code)
   })
 
@@ -960,7 +965,7 @@ exam_server <- function(input, output, session) {
 
   output$plots_ui <- renderUI({
     r <- res_store()
-    if (!up_to_date()) return(p("运行分析后在此展示诊断图与分析图（卡片右上角可全屏放大）。", class = "text-muted"))
+    if (!up_to_date()) return(p("运行分析后，这里会显示图形。点图右上角的图标可以放大。", class = "text-muted"))
     ps <- r$plots
     if (!length(ps)) return(p("本次分析没有图形。", class = "text-muted"))
     ui_list <- list()
@@ -992,10 +997,10 @@ exam_server <- function(input, output, session) {
     th <- r$tables$thresholds_summary
     div(
       class = "mb-2",
-      bs4Badge(sprintf("Cook's D > %.4f (%d例)", th$Cutoff[5], th$Exceed_Count[5]), color = "danger"), " ",
-      bs4Badge(sprintf("杠杆值 h > %.4f (%d例)", th$Cutoff[3], th$Exceed_Count[3]), color = "warning"), " ",
-      bs4Badge(sprintf("高杠杆 3(p+1)/n > %.4f (%d例)", th$Cutoff[4], th$Exceed_Count[4]), color = "info"), " ",
-      bs4Badge(sprintf("|外学生化残差| > 2 (%d例) / > 3 (%d例)", th$Exceed_Count[1], th$Exceed_Count[2]), color = "primary")
+      bs4Badge(sprintf("Cook 距离 > %.4f（%d 个点）", th$Cutoff[5], th$Exceed_Count[5]), color = "danger"), " ",
+      bs4Badge(sprintf("杠杆值 > %.4f（%d 个点）", th$Cutoff[3], th$Exceed_Count[3]), color = "warning"), " ",
+      bs4Badge(sprintf("杠杆值 > %.4f（%d 个点）", th$Cutoff[4], th$Exceed_Count[4]), color = "info"), " ",
+      bs4Badge(sprintf("|外学生化残差| > 2（%d 个点），其中 %d 个点超过 3", th$Exceed_Count[1], th$Exceed_Count[2]), color = "primary")
     )
   })
 
@@ -1008,7 +1013,7 @@ exam_server <- function(input, output, session) {
   output$obs_diag_dt <- renderDT({
     r <- res_store()
     if (!up_to_date() || r$module != "hw2") {
-      return(DT::datatable(data.frame(提示 = "请先切换并运行「HW2: 回归诊断与强影响点分析」模块。"),
+      return(DT::datatable(data.frame(提示 = "请先选择“回归诊断与强影响点”，再点“运行分析”。"),
                            style = "bootstrap4", rownames = FALSE, options = list(dom = "t")))
     }
     tb <- obs_table_displayed()

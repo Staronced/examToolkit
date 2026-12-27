@@ -127,7 +127,7 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
 
   keep_cols <- unique(c(y, factors, block, covar))
   miss <- setdiff(keep_cols, names(data))
-  if (length(miss) > 0) stop("Missing columns: ", paste(miss, collapse = ", "))
+  if (length(miss) > 0) stop("数据中缺少以下变量列，请核对列名，缺少项为 ", paste(miss, collapse = "、"), "。")
 
   df <- data[, keep_cols, drop = FALSE]
   df <- df[stats::complete.cases(df), , drop = FALSE]
@@ -218,39 +218,54 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
     p_grp_adj <- a3[g, "Pr(>F)"]
     ef <- ec$effects; ft <- ec$fit
     conditional <- if (!par_ok) ancova_conditional(df, g, covar, pa)
-    items <- sprintf("%s各组 %s 的均值为 %s，组间比较 F = %.3f，%s。",
-      .regression_sample(nrow(df), nrow(data)), covar, paste(sprintf("%s %.3f", lvls, grp_desc$Mean_Covar), collapse = "、"),
-      bal$`F value`[1], p_phrase(bal$`Pr(>F)`[1]))
+    items <- sprintf("%s首先检验协变量 %s 在各组间是否均衡。各组 %s 的均值依次为 %s，组间单因素方差分析 F(%d, %d) = %.3f，%s，%s。",
+      .regression_sample(nrow(df), nrow(data)), covar, covar,
+      paste(sprintf("%s %.3f", .grp_label(lvls), grp_desc$Mean_Covar), collapse = "、"),
+      bal$Df[1], bal$Df[2], bal$`F value`[1], p_phrase(bal$`Pr(>F)`[1]),
+      if (bal$`Pr(>F)`[1] < .05) "协变量在各组间分布不均衡，直接比较原始均值易受其影响" else "协变量在各组间分布较为均衡")
     if (!par_ok) {
       items <- c(items, conditional$note)
     } else {
-      effects <- sprintf("%s 的组间差由 %+.3f 变为 %+.3f，标准误由 %.3f 变为 %.3f",
-                         ef$Contrast, ef$Crude_Diff, ef$Adj_Diff, ef$Crude_SE, ef$Adj_SE)
+      effects <- sprintf("%s相对%s的均值差（%s）由未调整的 %+.3f 调整为 %+.3f，标准误由 %.3f 变为 %.3f",
+                         .grp_label(lvls[-1]), .space_before_label(.grp_label(lvls[1])), ef$Contrast,
+                         ef$Crude_Diff, ef$Adj_Diff, ef$Crude_SE, ef$Adj_SE)
       shifts <- if (any(ef$Crude_Diff * ef$Adj_Diff < 0)) {
-        "调整后，部分组间均值差的方向发生改变。"
+        "控制协变量后，部分组间均值差的方向发生改变。"
       } else if (any(ef$Adj_SE > ef$Crude_SE)) {
-        "调整后，部分组间均值差的标准误增大。"
-      } else "调整后，各组间均值差的标准误均未增大。"
-      means <- sprintf("%s %.3f（95%% CI %.3f 至 %.3f）", lvls, adj_means$Adj_Mean, adj_means$CI_low, adj_means$CI_high)
-      differences <- sprintf("%s 为 %+.3f（%s）", tukey_adj$Contrast, tukey_adj$Adj_Diff, p_phrase(tukey_adj$Tukey_HSD_P))
+        "控制协变量后，部分组间均值差的标准误有所增大。"
+      } else "控制协变量后，各组间均值差的标准误均未增大，估计精度得以保持或提高。"
+      means <- sprintf("%s %.3f（95%% 置信区间 [%.3f, %.3f]）", .grp_label(lvls), adj_means$Adj_Mean, adj_means$CI_low, adj_means$CI_high)
+      differences <- vapply(seq_len(nrow(tukey_adj)), function(idx) {
+        pair <- .split_pair(tukey_adj$Contrast[idx], lvls)
+        d_val <- tukey_adj$Adj_Diff[idx]
+        p_txt <- tukey_adj$Tukey_HSD_P[idx]
+        sprintf("%s，调整均值差（%s）为 %+.3f（%s%s），%s",
+                .cmp_phrase(pair[1], pair[2], d_val), tukey_adj$Contrast[idx], d_val,
+                if (k > 2) "Tukey 校正后 " else "", p_phrase(p_txt),
+                if (.p_val(p_txt) < .05) "差异有统计学意义" else "差异无统计学意义")
+      }, character(1))
+      slope_dir <- if (pa$b > 0) "增加" else if (pa$b < 0) "减少" else "基本不变"
+      slope_effect <- if (pa$b == 0) sprintf("%s 的均值预计基本不变", y) else sprintf("%s 的均值预计%s %.4f 个单位", y, slope_dir, abs(pa$b))
       items <- c(items,
-        sprintf("各组斜率为 %s。平行性检验 F(%d, %d) = %.3f，%s，可采用共同斜率模型。",
-          paste(sprintf("%s %.4f", lvls, sl$Group_Slope[seq_len(k)]), collapse = "、"),
+        sprintf("各组单独拟合的斜率依次为 %s。斜率平行性检验（组别与协变量交互项）结果为 F(%d, %d) = %.3f，%s，各组斜率差异不显著，可采用共同斜率模型。",
+          paste(sprintf("%s %.4f", .grp_label(lvls), sl$Group_Slope[seq_len(k)]), collapse = "、"),
           pa$test$Df[2], pa$test$Res_Df[2], pa$F, p_phrase(p_par)),
-        sprintf("共同斜率为各组离差积之和除以协变量离差平方和，即 %.4f / %.4f = %.4f。同组内，%s 每增加 1 个单位，%s 的平均变化量为 %+.4f（标准误 %.4f，%s）。",
-          sl$Lxy[k + 1L], sl$Lxx[k + 1L], pa$b, covar, y, pa$b, pa$se_b, p_phrase(pa$p_b)),
-        sprintf("控制 %s 后，组别的 III 型检验 F = %.3f，%s，%s。%s。%s", covar,
-          a3[g, "F value"], p_phrase(p_grp_adj), if (p_grp_adj < .05) "调整后的组间差异显著" else "调整后的组间差异不显著",
-          paste(effects, collapse = "。"), shifts),
-        sprintf("%s 固定于总均值 %.3f 时，调整均值为 %s。", covar, x_bar, paste(means, collapse = "，")),
+        sprintf("共同斜率由各组内协变量与因变量的离差乘积和总计除以各组内协变量离差平方和总计求得，即 %.4f / %.4f = %.4f。在同一组内，%s 每增加 1 个单位，%s（共同斜率 b = %+.4f，标准误 %.4f，%s）。",
+          sl$Lxy[k + 1L], sl$Lxx[k + 1L], pa$b, covar, slope_effect, pa$b, pa$se_b, p_phrase(pa$p_b)),
+        sprintf("在控制 %s 的影响后，分组变量 %s 的 III 型偏检验结果为 F(%d, %d) = %.3f，%s，%s。对照调整前后可见，%s。%s", covar, g,
+          a3[g, "Df"], stats::df.residual(m_add), a3[g, "F value"], p_phrase(p_grp_adj),
+          if (p_grp_adj < .05) "各组调整后均值存在统计学差异" else "各组调整后均值差异无统计学意义",
+          paste(effects, collapse = "，"), shifts),
+        sprintf("将协变量 %s 固定在总体均值 %.3f 时，各组 %s 的调整均值（校正均值）依次为%s。", covar, x_bar, y, paste(.space_before_label(means), collapse = "，")),
         .ancova_overlap(df, g, covar),
-        paste0(if (k > 2) "组间比较采用 Tukey 校正。", paste(differences, collapse = "。"), "。"))
+        paste0(if (k > 2) "进一步对调整后均值作两两比较（采用 Tukey HSD 法校正多重检验）。" else "两组调整后均值比较如下。",
+               paste(differences, collapse = "。"), "。"))
       if (!is.null(ec$cut)) {
-        items <- c(items, sprintf("将 %s 划为 %d 组，分组模型与连续模型的 AIC 分别为 %.2f 和 %.2f，残差标准差分别为 %.4f 和 %.4f。%s",
+        items <- c(items, sprintf("作为敏感性对照，将连续协变量 %s 切分为 %d 组后重新建模，分组模型与连续协变量模型的赤池信息准则（AIC，越小越优）分别为 %.2f 和 %.2f，残差标准误分别为 %.4f 和 %.4f。%s",
           covar, ec$cut$k, ft$AIC[3], ft$AIC[2], ft$Residual_SD[3], ft$Residual_SD[2],
-          if (abs(ft$AIC[3] - ft$AIC[2]) < 2) "拟合差异较小，可优先保留连续信息。" else
-            if (ft$AIC[3] > ft$AIC[2]) "连续模型的 AIC 较低，分组会丢失组内差异的信息。"
-            else "分组模型的 AIC 较低，提示协变量与因变量可能呈非线性关系。"))
+          if (abs(ft$AIC[3] - ft$AIC[2]) < 2) "两者 AIC 差值小于 2，拟合表现相近，建议优先保留连续协变量信息。" else
+            if (ft$AIC[3] > ft$AIC[2]) "连续协变量模型的 AIC 更低，拟合更优，将连续协变量切组会损失组内变异信息。"
+            else "分组模型的 AIC 更低，提示协变量与因变量之间可能存在非线性关系。"))
       }
     }
     report_text <- paste(items, collapse = "\n\n")
@@ -361,23 +376,30 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
       graphics::legend("topleft", legend = paste0(f2, " = ", l2), col = pal, lwd = 2.3, pch = 19, bty = "n", cex = 0.85)
     }, width = 7.4, height = 4.6)
 
-    cell_size <- if (is_balanced) sprintf("均为 %d", min(cell_tab)) else sprintf("为 %d 至 %d", min(cell_tab), max(cell_tab))
-    notes <- c(sprintf("%s 与 %s 构成 %d × %d 析因设计，各水平组合的样本量%s。%s",
-      f1, f2, nlevels(df[[f1]]), nlevels(df[[f2]]), cell_size,
-      if (is_balanced) "设计平衡，I 型与 III 型平方和相同。" else "设计不平衡，I 型平方和受入模顺序影响，以下按和为零编码作 III 型检验。"),
-      sprintf("交互项 F(%d, %d) = %.3f，%s。", a3[int_term, "Df"], a3["Residuals", "Df"],
-              a3[int_term, "F value"], p_phrase(p_int)))
+    cell_size <- if (is_balanced) sprintf("均为 %d", min(cell_tab)) else sprintf("介于 %d 至 %d 之间", min(cell_tab), max(cell_tab))
+    notes <- c(sprintf("对因变量 %s 进行 %s × %s 双因素析因方差分析（%d × %d 设计），各水平组合的样本量%s。%s",
+      y, f1, f2, nlevels(df[[f1]]), nlevels(df[[f2]]), cell_size,
+      if (is_balanced) "设计均衡，I 型顺序平方和与 III 型偏平方和的结果完全相同。" else "设计不均衡，I 型顺序平方和受变量入模顺序影响，以下采用和为零对比编码下的 III 型偏平方和进行检验。"),
+      sprintf("%s 与 %s 的交互作用检验结果为 F(%d, %d) = %.3f，%s，%s。", f1, f2, a3[int_term, "Df"], a3["Residuals", "Df"],
+              a3[int_term, "F value"], p_phrase(p_int),
+              if (p_int < .05) "交互作用有统计学意义，说明一个因素的效应随另一因素的水平而变化，需分层分析简单效应" else "交互作用无统计学意义，两因素效应相对独立，可直接解释各自的主效应"))
     if (p_int < .05) {
       st <- simple_effects_df
-      effects <- sprintf("%s 各水平均值为 %s，F(%d, %d) = %.3f，校正后 %s",
-        st$Direction, st$水平均值, st$Df1, st$合并误差自由度, st$合并误差F, p_phrase(st$Holm_P))
-      notes <- c(notes, "一个因素的效应随另一个因素的水平而变。用完整模型的合并误差检验简单效应，对全部分层检验作 Holm 校正。",
-                 paste0(effects, "。"))
+      effects <- vapply(seq_len(nrow(st)), function(idx) {
+        parts <- strsplit(st$Direction[idx], " | ", fixed = TRUE)[[1]]
+        cond <- strsplit(parts[2], "=", fixed = TRUE)[[1]]
+        sprintf("当 %s 取“%s”水平时，%s 各水平的 %s 均值分别为 %s，简单效应 F(%d, %d) = %.3f，Holm 校正后 %s，%s。",
+                cond[1], cond[2], parts[1], y, st$水平均值[idx], st$Df1[idx], st$合并误差自由度[idx],
+                st$合并误差F[idx], p_phrase(st$Holm_P[idx]),
+                if (st$Holm_P[idx] < .05) "该层内差异有统计学意义" else "该层内差异无统计学意义")
+      }, character(1))
+      notes <- c(notes, "以下利用完整析因模型的合并残差均方检验各层简单效应，并对全部简单效应检验的 P 值进行 Holm 多重校正。",
+                 effects)
     } else {
-      main <- function(name) sprintf("%s 主效应 F(%d, %d) = %.3f，%s，%s。",
+      main <- function(name) sprintf("%s 的主效应检验 F(%d, %d) = %.3f，%s，%s。",
         name, a3[name, "Df"], a3["Residuals", "Df"], a3[name, "F value"], p_phrase(a3[name, "Pr(>F)"]),
-        if (a3[name, "Pr(>F)"] < .05) "至少两个水平的边际均值有差异" else "未见明确边际均值差异")
-      notes <- c(notes, "未见明确交互，按另一因素各水平等权平均后解释主效应。", main(f1), main(f2))
+        if (a3[name, "Pr(>F)"] < .05) "各水平在另一因素等权平均后的边际均值存在统计学差异" else "各水平的边际均值差异无统计学意义")
+      notes <- c(notes, paste0(main(f1), main(f2)))
     }
     report_text <- paste(notes, collapse = "\n\n")
 
@@ -472,40 +494,60 @@ run_hw3 <- function(data, y, factors, block = NULL, covar = NULL,
 
   p_g <- aov_g[g, "Pr(>F)"]
   eq <- if (is.null(block) && nlevels(df[[g]]) == 2L) ttest_glm_equivalence(df, y, g)
-  means <- paste(sprintf("%s %.4g", grp_summary$Group, grp_summary$Mean), collapse = "，")
-  notes <- c(
-    sprintf("样本量为 %d。各组 %s 的原始均值为 %s。以 %s 为参照，哑变量系数表示其余各组与参照组的均值差。",
-            nrow(df), y, means, levels(df[[g]])[1]),
-    sprintf("%s%s 的组间检验 F(%d, %d) = %.3f，%s。模型残差标准误为 %.4f，R² = %.4f。",
-            if (!is.null(block)) "控制区组后，" else "等方差模型中，",
-            g, aov_g[g, "Df"], aov_g["Residuals", "Df"], aov_g[g, "F value"],
-            p_phrase(p_g), summary(fit_g)$sigma, summary(fit_g)$r.squared))
+  means <- paste(sprintf("%s %.4g", .grp_label(grp_summary$Group), grp_summary$Mean), collapse = "、")
+  notes <- sprintf("有效样本量为 %d。各组 %s 的原始均值依次为%s。一般线性模型中以%s作为参考组，其余各组的哑变量回归系数表示该组相对参考组的均值差。",
+                   nrow(df), y, .space_before_label(means), .space_before_label(.grp_label(levels(df[[g]])[1])))
   if (!is.null(eq)) {
     unequal <- eq$P_value[1] < .05
     j <- if (unequal) 3L else 2L
+    lv1 <- levels(df[[g]])[1]
+    lv2 <- levels(df[[g]])[2]
+    d_est <- eq$Diff_or_Effect[j]
+    ci_txt <- sub(" ~ ", ", ", eq$CI_95[j], fixed = TRUE)
     notes <- c(notes,
-      sprintf("方差齐性检验 %s，%s，采用%s。%s 为 %+.4f（95%% CI %s），%s，%s。%s",
-        eq$Stat[1], p_phrase(eq$P_value[1]), if (unequal) "Welch t 检验" else "等方差成组 t 检验",
-        eq$Note[j], eq$Diff_or_Effect[j], eq$CI_95[j], eq$Stat[j], p_phrase(eq$P_value[j]),
-        if (eq$P_value[j] < .05) "两组均值有差异。" else "未见明确组间差异。"),
-      if (!unequal) "成组 t 检验与哑变量回归的均值差、置信区间和 P 值相同，方差分析的 F = t²。")
-  } else {
-    notes <- c(notes, if (p_g < .05) "组间均值差异显著。" else "组间均值差异不显著。")
-    if (!is.null(block)) {
-      notes <- c(notes, sprintf("区组 %s 先入模，顺序检验 F(%d, %d) = %.3f，%s。控制区组后，残差标准误由 %.4f 变为 %.4f，R² 由 %.4f 变为 %.4f。",
+      sprintf("两组比较先做方差齐性检验，结果为 %s，%s，%s，因此采用%s。结果显示，%s，均值差（%s − %s）为 %+.4f（95%% 置信区间 [%s]，%s，%s），%s。",
+        eq$Stat[1], p_phrase(eq$P_value[1]), if (unequal) "两组方差不齐" else "两组方差差异不显著",
+        if (unequal) "不假定方差齐的 Welch t 检验" else "等方差成组 t 检验",
+        .cmp_phrase(lv2, lv1, d_est), lv2, lv1, d_est, ci_txt, eq$Stat[j], p_phrase(eq$P_value[j]),
+        if (eq$P_value[j] < .05) "两组均值差异有统计学意义" else "两组均值差异无统计学意义"),
+      sprintf("在等方差一般线性模型（%s ~ %s）中，组间检验 F(%d, %d) = %.3f，%s，模型残差标准误为 %.4f，决定系数 R² = %.4f。%s",
+        y, g, aov_g[g, "Df"], aov_g["Residuals", "Df"], aov_g[g, "F value"],
+        p_phrase(p_g), summary(fit_g)$sigma, summary(fit_g)$r.squared,
+        if (!unequal) "方差齐时，等方差成组 t 检验与哑变量回归的均值差、95% 置信区间和 P 值完全一致，方差分析的 F 值等于 t 值的平方。" else "由于方差不齐，正式推断以 Welch t 检验结果为准，等方差一般线性模型结果仅作对照。"))
+  } else if (!is.null(block)) {
+    notes <- c(notes,
+      sprintf("在随机区组设计一般线性模型中，控制区组因素 %s 后，处理因素 %s 的组间检验 F(%d, %d) = %.3f，%s，%s。模型残差标准误为 %.4f，决定系数 R² = %.4f。",
+        block, g, aov_g[g, "Df"], aov_g["Residuals", "Df"], aov_g[g, "F value"], p_phrase(p_g),
+        if (p_g < .05) "不同处理组间的均值存在统计学差异" else "不同处理组间的均值差异无统计学意义",
+        summary(fit_g)$sigma, summary(fit_g)$r.squared),
+      sprintf("区组因素 %s 先于处理因素入模，顺序检验 F(%d, %d) = %.3f，%s，%s。纳入区组后，残差标准误由忽略区组时的 %.4f 变为 %.4f，决定系数 R² 由 %.4f 变为 %.4f。",
         block, aov_g[block, "Df"], aov_g["Residuals", "Df"], aov_g[block, "F value"],
-        p_phrase(aov_g[block, "Pr(>F)"]), block_comp$Residual_SD[1], block_comp$Residual_SD[2],
-        block_comp$R2[1], block_comp$R2[2]))
-    } else if (!is.null(tukey_df)) {
-      differences <- sprintf("%s 为 %+.4g（95%% CI %.4g 至 %.4g，%s）", tukey_df$Contrast,
-        tukey_df$diff, tukey_df$lwr, tukey_df$upr, p_phrase(tukey_df$P_fmt))
-      notes <- c(notes, paste0("Tukey 校正后的组间差为 ", paste(differences, collapse = "，"), "。"))
+        p_phrase(aov_g[block, "Pr(>F)"]),
+        if (aov_g[block, "Pr(>F)"] < .05) "区组间存在统计学差异，引入区组有助于分离区组变异" else "区组间差异无统计学意义",
+        block_comp$Residual_SD[1], block_comp$Residual_SD[2], block_comp$R2[1], block_comp$R2[2]))
+  } else {
+    notes <- c(notes,
+      sprintf("等方差单因素一般线性模型（等价于单因素方差分析）显示，%s 的组间检验 F(%d, %d) = %.3f，%s，%s。模型残差标准误为 %.4f，决定系数 R² = %.4f。",
+        g, aov_g[g, "Df"], aov_g["Residuals", "Df"], aov_g[g, "F value"], p_phrase(p_g),
+        if (p_g < .05) "各组均值存在统计学差异" else "各组均值差异无统计学意义",
+        summary(fit_g)$sigma, summary(fit_g)$r.squared))
+    if (!is.null(tukey_df)) {
+      differences <- vapply(seq_len(nrow(tukey_df)), function(idx) {
+        pair <- .split_pair(tukey_df$Contrast[idx], levels(df[[g]]))
+        d_val <- tukey_df$diff[idx]
+        p_txt <- tukey_df$P_fmt[idx]
+        sprintf("%s，均值差（%s）为 %+.4g（95%% 置信区间 [%.4g, %.4g]，%s），%s",
+                .cmp_phrase(pair[1], pair[2], d_val), tukey_df$Contrast[idx], d_val,
+                tukey_df$lwr[idx], tukey_df$upr[idx], p_phrase(p_txt),
+                if (.p_val(p_txt) < .05) "差异有统计学意义" else "差异无统计学意义")
+      }, character(1))
+      notes <- c(notes, paste0("采用 Tukey HSD 法进行两两多重比较。", paste(differences, collapse = "。"), "。"))
     }
   }
   report_text <- paste(notes, collapse = "\n\n")
   new_exam_res(
     module = "hw3_group",
-    title = sprintf("一般线性模型：%s 分析 (%s ~ %s)", ifelse(is.null(block), "分类变量与单因素GLM", "随机区组设计GLM"), y, paste(rhs_terms, collapse = " + ")),
+    title = sprintf("%s（%s ~ %s）", ifelse(is.null(block), "分类变量与单因素一般线性模型", "随机区组设计一般线性模型"), y, paste(rhs_terms, collapse = " + ")),
     call_code = code_str,
     tables = list(
       group_summary = grp_summary,

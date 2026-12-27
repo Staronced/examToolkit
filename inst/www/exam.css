@@ -113,13 +113,24 @@ input[type=checkbox] { accent-color:var(--accent); }
 .btn-soft-danger { color:#943f2a; }
 .btn-soft:hover, [data-action]:hover { background:var(--soft); color:var(--accent); }
 [data-action]:disabled { color:#a4aeaf; cursor:default; background:transparent; }
-.guide-panel { max-width:810px; margin:26px auto; }
-.guide-panel h5 { font-size:21px!important; margin-bottom:15px; }
-.guide-panel details { padding:14px 0; border-top:1px solid var(--line); }
-.guide-panel details p, .guide-panel > p { color:#405357; font-size:15px; line-height:1.85; margin:10px 0 0; }
-.guide-panel > p { margin-bottom:20px; }
-.guide-panel summary { font-size:15px; font-weight:500; color:var(--ink); }
-.guide-panel details[open] summary { color:var(--accent); }
+.guide-panel { max-width:810px; margin:24px auto; overflow-wrap:anywhere; }
+.guide-panel h5 { font-size:21px!important; line-height:1.45; margin-bottom:10px; }
+.guide-panel details { border-top:1px solid var(--line); scroll-margin-top:calc(var(--header) + 12px); }
+.guide-panel summary { display:list-item; font-size:16px; font-weight:500; color:var(--ink); padding:13px 0; }
+.guide-panel summary::marker { color:var(--muted); font-size:.8em; }
+.guide-panel summary:hover, .guide-panel details[open] summary { color:var(--accent); }
+.guide-panel details[open] summary { padding-bottom:2px; font-weight:600; }
+.guide-panel details[open] { padding-bottom:15px; }
+.guide-panel p { color:#35484c; font-size:16px; line-height:1.8; margin:8px 0 0; }
+.guide-panel .guide-lead, .guide-panel .guide-step {
+  display:grid; grid-template-columns:5.4em minmax(0,1fr); column-gap:.65em; }
+.guide-panel .guide-lead + .guide-lead { margin-bottom:18px; }
+.guide-panel .guide-tag { color:var(--accent); font-size:14px; line-height:inherit; font-weight:600; padding-top:2px; }
+.guide-panel .guide-step { grid-template-columns:4em minmax(0,1fr); }
+@media(max-width:520px) {
+  .guide-panel .guide-lead, .guide-panel .guide-step { display:block; }
+  .guide-panel .guide-tag { margin-right:.65em; }
+}
 .code-pre { white-space:pre-wrap; font:14px/1.8 Menlo,Consolas,monospace; padding:16px 0; background:none; border:none; }
 .table-switch, #shelf-controls { display:flex; align-items:end; gap:8px; padding:18px 0; }
 .table-switch .form-group { margin:0; }

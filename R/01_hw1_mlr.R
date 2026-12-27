@@ -4,14 +4,14 @@
 
 # 两个回归模块共用检查。因子要以完整样本中实际出现的水平拟合。
 .regression_frame <- function(df, y, x) {
-  if (length(y) != 1L || !length(x) || anyDuplicated(c(y, x))) stop("请选择一个结局和不重复的自变量。")
-  if (!all(c(y, x) %in% names(df))) stop("所选变量不在数据中。")
-  if (!is.numeric(df[[y]])) stop("线性回归的结局应为连续数值变量。")
+  if (length(y) != 1L || !length(x) || anyDuplicated(c(y, x))) stop("请选择一个因变量和互不重复的自变量。")
+  if (!all(c(y, x) %in% names(df))) stop("所选变量不在数据中，请核对列名。")
+  if (!is.numeric(df[[y]])) stop("线性回归的因变量应为连续数值型变量。")
   for (v in c(y, x)) {
     if (is.character(df[[v]]) || is.logical(df[[v]])) df[[v]] <- factor(df[[v]])
     if (is.factor(df[[v]]) && any(table(df[[v]]) == 0)) df[[v]] <- droplevels(df[[v]])
-    if (is.numeric(df[[v]]) && any(!is.finite(df[[v]]))) stop(v, " 含非有限值，请检查原始数据。")
-    if (length(unique(df[[v]])) < 2L) stop(v, " 在完整样本中为常数或只剩一个水平，无法估计。")
+    if (is.numeric(df[[v]]) && any(!is.finite(df[[v]]))) stop("变量 ", v, " 含非有限值，请检查原始数据。")
+    if (length(unique(df[[v]])) < 2L) stop("变量 ", v, " 在完整样本中为常数或仅剩一个水平，无法估计回归系数。")
   }
   df
 }
@@ -19,14 +19,14 @@
 .regression_check <- function(fit, min_df) {
   alias <- names(stats::coef(fit))[is.na(stats::coef(fit))]
   if (length(alias)) {
-    stop("设计矩阵不满秩，以下系数因完全共线或空组合无法单独估计 ", paste(alias, collapse = "、"),
-         "。请核对重复列、派生变量和哑变量编码。")
+    stop("设计矩阵不满秩，以下项因完全共线或存在空组合而无法单独估计，请核对重复列、派生变量和哑变量编码，涉及项为 ",
+         paste(alias, collapse = "、"), "。")
   }
-  if (stats::df.residual(fit) < min_df) stop("剩余自由度不足，请核对有效样本量和因子水平数。")
+  if (stats::df.residual(fit) < min_df) stop("剩余自由度不足，请核对有效样本量和分类变量水平数。")
   y <- stats::model.response(stats::model.frame(fit))
-  if (!is.numeric(y) || stats::sd(y) == 0) stop("请选用有变异的连续数值结局。")
+  if (!is.numeric(y) || stats::sd(y) == 0) stop("请选用存在变异的连续数值型因变量。")
   if (stats::deviance(fit) <= .Machine$double.eps^2 * 100 * sum((y - mean(y))^2)) {
-    stop("模型几乎完全拟合，残差变异为零或低于数值精度。请检查是否误选结局的重编码列。")
+    stop("模型几乎完全拟合，残差变异为零或低于数值精度，请检查是否误选因变量的重编码列。")
   }
 }
 
@@ -51,11 +51,13 @@
     train <- df[[v]]
     if (is.factor(train)) {
       value <- if (supplied) as.character(new_pt[[v]]) else levels(train)[1]
-      if (!value %in% levels(train)) stop(v, " 的预测水平未出现在建模样本中。可选 ", paste(levels(train), collapse = "、"))
+      if (!value %in% levels(train)) {
+        stop("变量 ", v, " 指定的预测水平未出现在建模样本中，可选水平为 ", paste(levels(train), collapse = "、"), "。")
+      }
       point[[v]] <- factor(value, levels = levels(train), ordered = is.ordered(train))
     } else {
       value <- if (supplied) new_pt[[v]] else mean(train)
-      if (!is.numeric(value) || !is.finite(value)) stop(v, " 的预测值须为有限数值。")
+      if (!is.numeric(value) || !is.finite(value)) stop("变量 ", v, " 的预测值须为有限数值。")
       point[[v]] <- value
     }
   }
@@ -71,13 +73,43 @@
       outside <- c(outside, sprintf("%s（样本范围 %.5g 至 %.5g）", v, limits[1], limits[2]))
     }
   }
-  if (length(outside)) return(paste0(paste(outside, collapse = "、"), "超出观测范围，属于外推。"))
+  if (length(outside)) {
+    return(paste0("预测点中 ", paste(outside, collapse = "、"), " 超出建模样本的观测范围，属于外推。"))
+  }
   h <- (se_ci / stats::sigma(fit))^2
   largest <- max(stats::hatvalues(fit))
   if (h > largest + 1e-8) {
-    return(sprintf("各项取值虽在样本范围内，预测点的杠杆值 %.4f 高于样本最大值 %.4f，联合取值可能涉及外推。", h, largest))
+    return(sprintf("各自变量均在样本范围内，预测点的杠杆值为 %.4f，高于样本最大值 %.4f，联合取值可能涉及外推。", h, largest))
   }
-  "各自变量的取值均在建模样本的观测范围内。"
+  "预测点中各自变量的取值及联合位置均在建模样本的观测范围内，属于内插预测。"
+}
+
+# 无交互项的线性和 Logistic 模型共用。用实际编码识别参照水平，
+# 避免从拼在一起的列名猜测变量和组别。其他对比编码保留原项名。
+.regression_terms <- function(fit) {
+  mm <- stats::model.matrix(fit)
+  assignment <- attr(mm, "assign")[-1L]
+  labels <- colnames(mm)[-1L]
+  leads <- paste(labels, "每增加 1 个单位")
+  references <- character()
+  frame <- stats::model.frame(fit)
+  variables <- .unbt(attr(stats::terms(fit), "term.labels"))
+  for (name in intersect(variables, names(frame))) {
+    values <- frame[[name]]
+    if (is.numeric(values)) next
+    cols <- which(assignment == match(name, variables))
+    first <- !duplicated(values)
+    groups <- as.character(values[first])
+    codes <- mm[first, cols + 1L, drop = FALSE]
+    if (!all(codes %in% 0:1) || any(colSums(codes) != 1) || any(rowSums(codes) > 1)) next
+    reference <- groups[rowSums(codes) == 0]
+    if (length(reference) != 1L) next
+    compared <- groups[apply(codes, 2, which.max)]
+    references[name] <- reference
+    leads[cols] <- sprintf("在 %s 中，%s 与参考组 %s 相比", name, compared, reference)
+    labels[cols] <- sprintf("I(%s = %s)", name, compared)
+  }
+  list(labels = labels, leads = leads, references = references)
 }
 
 # 依据实际设计矩阵识别参考编码，其他对比沿用模型的系数名称。
@@ -87,33 +119,57 @@
   cf <- summary(fit)$coefficients
   bounds <- stats::confint(fit)
   lines <- character()
+  explained_std <- FALSE
   for (i in seq_along(x)) {
     var <- x[i]
     indices <- which(term_id == i)
     factor_var <- is.factor(df[[var]])
     if (factor_var) {
       test <- drop_table[i + 1L, ]
-      lines <- c(lines, sprintf("%s 的整体偏 F 检验 F(%d, %d) = %.3f，%s，%s。",
+      lines <- c(lines, sprintf("分类变量 %s 的整体偏 F 检验结果为 F(%d, %d) = %.3f，%s，%s。",
                  var, test$Df, stats::df.residual(fit), test[["F value"]], p_phrase(test[["Pr(>F)"]]),
-                 if (isTRUE(test[["Pr(>F)"]] < .05)) "组间均值差异显著" else "组间均值差异不显著"))
+                 if (isTRUE(test[["Pr(>F)"]] < .05)) "各组均值存在统计学差异" else "各组均值差异无统计学意义"))
     }
     for (j in indices) {
       term <- colnames(mm)[j]
-      label <- paste0(var, " 每增加 1 个单位")
+      b <- cf[j, 1]
+      sig_flag <- cf[j, 4] < .05
+      direction <- if (b > 0) "增加" else if (b < 0) "减少" else "基本不变"
+      change_txt <- if (b == 0) {
+        sprintf("%s 的均值预计基本不变", y)
+      } else {
+        sprintf("%s 的均值预计%s %s 个单位", y, direction, .fmt_num(abs(b)))
+      }
       if (factor_var) {
         code <- mm[match(levels(df[[var]]), df[[var]]), j]
         ref <- rowSums(abs(mm[, indices, drop = FALSE])) == 0
         treatment <- any(ref) && all(code %in% c(0, 1)) && sum(code) == 1
-        label <- if (treatment) {
-          sprintf("%s 取 %s 时，与参考组 %s 相比", var, levels(df[[var]])[which(code == 1)], as.character(df[[var]][which(ref)[1]]))
-        } else paste0("按当前对比编码，", term)
+        if (treatment) {
+          grp_lv <- levels(df[[var]])[which(code == 1)]
+          ref_lv <- as.character(df[[var]][which(ref)[1]])
+          lead <- sprintf("当 %s 取 %s 时，与参考组 %s 相比", var, grp_lv, ref_lv)
+          evidence <- if (sig_flag) "两组差异有统计学意义（95% 置信区间不含 0）" else "两组差异无统计学意义（95% 置信区间包含 0）"
+        } else {
+          lead <- paste0("按当前对比编码，", term, " 每增加 1 个单位")
+          evidence <- if (sig_flag) "该效应有统计学意义（95% 置信区间不含 0）" else "该效应无统计学意义（95% 置信区间包含 0）"
+        }
+      } else {
+        lead <- paste0(var, " 每增加 1 个单位")
+        evidence <- if (sig_flag) "该偏回归效应有统计学意义（95% 置信区间不含 0）" else "该偏回归效应无统计学意义（95% 置信区间包含 0）"
       }
-      b <- cf[j, 1]
-      evidence <- if (cf[j, 4] < .05) "区间不含 0，系数显著" else "区间包含 0，系数不显著"
-      direction <- if (b > 0) "增加" else if (b < 0) "减少" else "变化"
-      txt <- sprintf("%s，%s 的均值预计%s %.5g。系数的 95%% 置信区间为 [%.5g, %.5g]，t = %.3f，%s。%s。",
-                     label, y, direction, abs(b), bounds[j, 1], bounds[j, 2], cf[j, 3], p_phrase(cf[j, 4]), evidence)
-      if (!factor_var) txt <- paste0(txt, sprintf("标准化系数为 %.4f，偏相关系数为 %.4f。", coef_tbl$Std_Beta[j], coef_tbl$Partial_r[j]))
+      txt <- sprintf("%s，%s（偏回归系数 b = %s，95%% 置信区间 [%s, %s]，t = %.3f，%s），%s。",
+                     lead, change_txt, .fmt_num(b), .fmt_num(bounds[j, 1]), .fmt_num(bounds[j, 2]),
+                     cf[j, 3], p_phrase(cf[j, 4]), evidence)
+      if (!factor_var) {
+        if (!explained_std) {
+          txt <- paste0(txt, sprintf("其标准化偏回归系数 b* = %.4f（消除量纲后的相对作用大小），偏相关系数 r = %.4f（控制其余变量后的线性相关强度）。",
+                                     coef_tbl$Std_Beta[j], coef_tbl$Partial_r[j]))
+          explained_std <- TRUE
+        } else {
+          txt <- paste0(txt, sprintf("其标准化偏回归系数 b* = %.4f，偏相关系数 r = %.4f。",
+                                     coef_tbl$Std_Beta[j], coef_tbl$Partial_r[j]))
+        }
+      }
       lines <- c(lines, txt)
     }
   }
@@ -125,24 +181,34 @@
   changed <- which(is.finite(tbl$Pct_Change) & abs(tbl$Pct_Change) >= 10)
   near <- which(!is.finite(tbl$Pct_Change))
   notes <- character()
-  if (length(reverse)) notes <- paste0("调整后方向改变的项有 ", paste(tbl$Term[reverse], collapse = "、"), "。")
+  if (length(reverse)) {
+    notes <- paste0("对比单因素粗回归与多因素调整模型，控制其余自变量后，",
+                    paste(tbl$Term[reverse], collapse = "、"), " 的回归系数方向发生反转。")
+  }
   if (length(changed)) {
     i <- changed[which.max(abs(tbl$Pct_Change[changed]))]
-    notes <- c(notes, sprintf("调整前后有 %d 个系数的相对变化幅度达到 10%%，其中 %s 的系数由 %.4f 变为 %.4f，相对变化为 %+.2f%%。",
+    notes <- c(notes, sprintf("调整前后共有 %d 项的回归系数相对变化幅度达到或超过 10%%，其中 %s 的变化最明显，系数由单因素粗回归的 %.4f 调整为 %.4f（相对变化 %+.2f%%），提示控制其余变量对该项估计影响较大。",
                               length(changed), tbl$Term[i], tbl$Crude_b[i], tbl$Adj_b[i], tbl$Pct_Change[i]))
-  } else if (length(near) < nrow(tbl)) notes <- c(notes, "可比较的系数相对变化幅度均小于 10%。")
-  if (length(near)) notes <- c(notes, paste0(paste(tbl$Term[near], collapse = "、"), "的粗系数接近 0，改看绝对变化。"))
+  } else if (length(near) < nrow(tbl)) {
+    notes <- c(notes, "对比单因素粗回归与多因素调整模型，各可比较项的回归系数相对变化幅度均小于 10%，调整前后估计较为稳定。")
+  }
+  if (length(near)) {
+    notes <- c(notes, paste0(paste(tbl$Term[near], collapse = "、"),
+                             " 的单因素粗回归系数接近 0，不宜用相对变化百分比衡量，请结合表中的绝对变化量判断。"))
+  }
   paste(notes, collapse = "")
 }
 
 .regression_selection <- function(sel, alpha_in, alpha_out) {
   methods <- sel$summary[-1, , drop = FALSE]
   sets <- unique(methods$Selected)
-  intro <- sprintf("引入和剔除的 P 值阈值分别为 %g 和 %g。", alpha_in, alpha_out)
-  if (length(sets) == 1L) return(paste0(intro, "各筛选方法均", .selection_result(sets), "。"))
+  intro <- sprintf("变量筛选采用引入 P 值阈值 %g、剔除 P 值阈值 %g。", alpha_in, alpha_out)
+  if (length(sets) == 1L) {
+    return(paste0(intro, "P 值法、赤池信息准则（AIC）法及最优子集法的结果一致，均", .selection_result(sets), "。"))
+  }
   selected <- function(label) .selection_result(methods$Selected[methods$Method == label][1])
-  paste0(intro, "各方法得到 ", length(sets), " 种组合。P 值逐步法", selected("逐步法 (P 值)"),
-         "，AIC 逐步法", selected("逐步法 (AIC)"), "。")
+  paste0(intro, "不同筛选方法共得到 ", length(sets), " 种变量组合，其中 P 值逐步法", selected("逐步法 (P 值)"),
+         "，按赤池信息准则（AIC，越小越优）的逐步法", selected("逐步法 (AIC)"), "，最终模型宜结合专业意义与拟合指标综合确定。")
 }
 
 .selection_result <- function(terms) {
@@ -196,7 +262,7 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   stopifnot(is.data.frame(data), length(y) == 1L, length(x) >= 1L)
   vars <- unique(c(y, x))
   missing_vars <- setdiff(vars, names(data))
-  if (length(missing_vars) > 0) stop("Missing variables in data: ", paste(missing_vars, collapse = ", "))
+  if (length(missing_vars) > 0) stop("数据中缺少以下变量，请核对列名，缺少项为 ", paste(missing_vars, collapse = "、"), "。")
 
   df <- data[, vars, drop = FALSE]
   n_raw <- nrow(df)
@@ -421,32 +487,33 @@ run_hw1 <- function(data, y, x, new_pt = NULL, alpha_out = 0.10, alpha_in = 0.05
   sel <- if (length(x) >= 2L) run_variable_selection(df, y, x, alpha_in = alpha_in, alpha_out = alpha_out) else NULL
   pcm <- if (length(num_x) >= 2L) tryCatch(partial_cor_matrix(df, c(y, num_x)), error = function(e) NULL) else NULL
   formula_text <- paste(deparse(fml), collapse = " ")
-  overall <- sprintf("%s回归模型（%s）的整体检验结果为 F(%d, %d) = %.3f，%s。%s模型解释了因变量总变异的 %.2f%%，调整 R² 为 %.4f，残差标准误为 %.4f。",
+  overall <- sprintf("%s建立线性回归模型（%s），模型整体方差分析 F(%d, %d) = %.3f，%s，%s。决定系数 R² = %.4f（共解释因变量总变异的 %.2f%%），调整自变量个数后的决定系数为 %.4f，残差标准误为 %.4f。",
                      .regression_sample(n_used, n_raw), formula_text, model_fit_df$df1, model_fit_df$df2, model_fit_df$F_stat,
-                     p_phrase(overall_p), if (overall_p < .05) "至少一个非截距系数不为零。" else "整体回归未达显著。",
-                     100 * sm$r.squared, sm$adj.r.squared, sm$sigma)
-  slope_intro <- if (length(x) > 1L) "控制其余自变量后，" else ""
+                     p_phrase(overall_p), if (overall_p < .05) "模型整体有统计学意义，至少有一个自变量的回归系数不为 0" else "模型整体无统计学意义",
+                     sm$r.squared, 100 * sm$r.squared, sm$adj.r.squared, sm$sigma)
+  slope_intro <- if (length(x) > 1L) "以下分别解释各回归系数。每次比较都固定其余自变量。\n" else ""
   slopes <- .regression_slopes(df, fit, x, y, coef_tbl, d1)
   numeric_rows <- which(attr(mm, "assign") %in% which(x %in% num_x))
   ranking <- if (length(numeric_rows) > 1L) {
     ord <- numeric_rows[order(-abs(coef_tbl$Std_Beta[numeric_rows]))]
-    paste0("按标准化系数绝对值从大到小排列，依次为 ", paste(coef_tbl$Term[ord], collapse = "、"),
-           "。这反映各指标变化一个样本标准差时的条件均值差。")
+    paste0("按标准化偏回归系数 b* 的绝对值从大到小排序，各数值自变量的相对作用依次为 ",
+           paste(coef_tbl$Term[ord], collapse = "、"),
+           "（反映各自变量每变化 1 个样本标准差时，因变量均值的相对变化幅度）。")
   }
   selection <- if (!is.null(sel)) {
-    removed <- if (is.null(bw_res$steps_df)) "未剔除变量" else paste0("依次剔除 ", paste(bw_res$steps_df$Removed, collapse = "、"))
-    paste0("向后法要求至少保留一个自变量，本次", removed, "，得到 ", comp_models_df$Formula[2], "。",
+    removed <- if (is.null(bw_res$steps_df)) "未剔除任何自变量" else paste0("依次剔除 ", paste(bw_res$steps_df$Removed, collapse = "、"))
+    paste0("向后剔除法（至少保留 1 个自变量）", removed, "，保留模型为 ", comp_models_df$Formula[2], "。",
            .regression_selection(sel, alpha_in, alpha_out))
   }
   point_label <- paste(names(new_pt), vapply(new_pt, function(v) if (is.numeric(v)) sprintf("%.5g", v) else as.character(v), character(1)),
-                       sep = "=", collapse = "，")
-  prediction <- sprintf("当 %s 时，全模型对 %s 的预测值为 %.4f。总体均值的 95%% 置信区间为 [%.4f, %.4f]，单次新观测的 95%% 预测区间为 [%.4f, %.4f]。后者还包含随机误差，宽度为前者的 %.2f 倍。%s",
+                       sep = " = ", collapse = "，")
+  prediction <- sprintf("利用全模型预测，当 %s 时，%s 的点预测值为 %.4f。该条件下总体均值的 95%% 置信区间（CI）为 [%.4f, %.4f]，单次新观测值的 95%% 预测区间（PI）为 [%.4f, %.4f]。由于个体预测还需计入个体随机误差，预测区间的宽度是置信区间的 %.2f 倍。%s",
                         point_label, y, pred_df$Fit[1], pred_df$Lower[1], pred_df$Upper[1], pred_df$Lower[2], pred_df$Upper[2],
                         pred_df$Width_Ratio_PI_CI[2], .regression_domain(df, x, new_pt, fit, se_ci))
   report_text <- paste(c(overall, paste0(slope_intro, slopes), ranking,
                          if (length(x) > 1L) .regression_adjustment(crude_vs_adj),
-                         if (length(num_x) < length(x) && !is.null(pcm)) "另附的偏相关矩阵只控制其余数值变量，模型系数表还调整了分类因素。",
-                         if (length(num_x) >= 2L && is.null(pcm)) "数值变量相关矩阵接近奇异，未单独计算偏相关矩阵。",
+                         if (length(num_x) < length(x) && !is.null(pcm)) "结果表另附的偏相关系数矩阵仅控制其余数值自变量，模型回归系数表同时调整了分类因素。",
+                         if (length(num_x) >= 2L && is.null(pcm)) "数值自变量相关矩阵接近奇异，未单独计算偏相关矩阵。",
                          selection, prediction), collapse = "\n\n")
 
   new_exam_res(

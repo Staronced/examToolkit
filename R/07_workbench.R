@@ -125,10 +125,10 @@ exam_prediction <- function(df, x, text) {
     v <- df[[x[i]]]
     if (is.numeric(v)) {
       val <- suppressWarnings(as.numeric(values[i]))
-      if (!is.finite(val)) stop(x[i], " 需要数值。")
+      if (!is.finite(val)) stop("请为 ", x[i], " 填写一个数值。")
     } else {
       val <- values[i]
-      if (!val %in% as.character(v)) stop(x[i], " 没有该水平，可选 ", paste(unique(v), collapse = "、"))
+      if (!val %in% as.character(v)) stop("请从 ", x[i], " 的实际取值中选择，可选值有 ", paste(unique(v[!is.na(v)]), collapse = "、"), "。")
     }
     point[[i]] <- val
   }
@@ -144,7 +144,7 @@ exam_arguments <- function(input, df, exclude_override = NULL) {
     id <- exam_maybe(input$mv_id)
     group <- if (m %in% c("da", "classify")) exam_maybe(input$mv_group)
     if (m %in% c("da", "classify") && is.null(group)) stop("请选择已知分组列。")
-    if (anyDuplicated(c(vars, id, group))) stop("指标、标识和分组列不能重复。")
+    if (anyDuplicated(c(vars, id, group))) stop("同一列只能选作分析指标、对象标识或已知分组中的一项。")
     common <- list(vars = vars, id_col = id)
     if (!is.null(group)) common$group <- group
     specific <- switch(m, pca = pca_args(input), fa = fa_args(input),
@@ -175,7 +175,7 @@ exam_arguments <- function(input, df, exclude_override = NULL) {
     if (!is.null(ref)) names(ref) <- f[1]
     cut <- switch(input$hw3_covcut, auto = numeric(), manual = {
       sets <- .parse_break_sets(input$hw3_covcut_breaks)
-      if (length(sets) != 1L) stop("请填写一组有效的协变量切点。")
+      if (length(sets) != 1L) stop("请只填一套协变量切点，多个切点之间用逗号分隔。")
       sets[[1]]
     }, NULL)
     return(list(fun = "run_hw3", args = list(y = input$hw3_y, factors = f,

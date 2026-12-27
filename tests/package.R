@@ -35,6 +35,10 @@ for (res in list(pca, fa, cl, da, bayes, linear, diag_fit, glm_fit, ancova, rm_f
             is.character(exam_fragments(res)), length(res$tables) > 0L)
 }
 
+logistic <- run_classify(survey, "bmi3", group = "sex", method = "logistic")
+stopifnot(grepl("obese 与参考组 normal 相比", exam_brief(logistic)[["优势比"]], fixed = TRUE),
+          grepl("I(bmi3 = obese)", exam_fragments(logistic)[["Logistic 方程"]], fixed = TRUE))
+
 # 答案中的称呼、计数和行号要与原始数据对应。并列最高分按未舍入得分判断。
 brief <- exam_brief(pca)
 winner <- which.max(pca$tables$个体得分$PC1)
@@ -71,3 +75,19 @@ stroke$y_wk4[7] <- NA
 student_rm <- run_rm_anova(stroke, "学号", between = "group",
                            wide_cols = c("baseline", "y_wk4", "y_wk8"))
 stopifnot(!any(grepl("第 107 行", exam_brief(student_rm))))
+
+# 每个模块在运行前和“题型提示”页共用同一组问题，展开后应能读到解答。
+guide_ui <- getFromNamespace("exam_guide_ui", "examToolkit")
+modules <- getFromNamespace("exam_modules", "examToolkit")
+for (module in modules) {
+  page <- htmltools::renderTags(guide_ui(module))$html
+  items <- strsplit(page, "<details[^>]*>")[[1]][-1]
+  stopifnot(length(items) > 0, all(grepl("</summary>", items, fixed = TRUE)))
+  for (item in items) {
+    text <- trimws(gsub("<[^>]*>", "", strsplit(sub("</details>.*", "", item), "</summary>")[[1]]))
+    stopifnot(length(text) == 2L, all(nzchar(text)), endsWith(text[1], "？"))
+    for (step in c("怎么选", "看哪里", "怎么写")) {
+      stopifnot(grepl(step, text[2], fixed = TRUE))
+    }
+  }
+}

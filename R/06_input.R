@@ -7,7 +7,7 @@ exam_zip_members <- function(path) {
     !grepl("(^|/)(__MACOSX/|[.]_|~[$])", entries$Name)
   files <- entries$Name[keep]
   if (!length(files)) stop("压缩包中没有可读取的数据文件。")
-  if (anyDuplicated(files)) stop("压缩包含同名路径，请解压后单独上传。")
+  if (anyDuplicated(files)) stop("压缩包中有多个文件的路径相同，请解压后单独上传所需文件。")
   sort(files)
 }
 
@@ -71,7 +71,7 @@ read_exam_data <- function(path, sheet = 1, drop_unnamed_index = TRUE,
   )
   df <- as.data.frame(df, check.names = FALSE, stringsAsFactors = FALSE)
   if (!nrow(df) || !ncol(df)) stop("数据表为空，请核对工作表和分隔符。")
-  if (any(vapply(df, is.list, logical(1)))) stop("请使用每列为单一变量的矩形数据表。")
+  if (any(vapply(df, is.list, logical(1)))) stop("有些单元格包含多个值。请把每个变量放在单独一列，每格只填一个值。")
   nms <- trimws(names(df))
   if (drop_unnamed_index && ncol(df) > 1L && nms[1] %in% c("", "...1", "Unnamed: 0", "Unnamed..0") &&
       is.numeric(df[[1]]) && isTRUE(all(df[[1]] == seq_len(nrow(df))))) {
@@ -138,7 +138,7 @@ exam_rows <- function(text, n) {
   if (is.null(text) || !nzchar(trimws(text))) return(integer())
   parts <- strsplit(trimws(text), "[,，、;；[:space:]]+")[[1]]
   ids <- lapply(parts, function(token) {
-    if (!grepl("^[0-9]+([:-][0-9]+)?$", token)) stop("行号请写成 5,12,20-25。")
+    if (!grepl("^[0-9]+([:-][0-9]+)?$", token)) stop("用逗号分隔行号，连续的行可用短横线连接，如 5,12,20-25。")
     bounds <- as.numeric(strsplit(token, "[:-]")[[1]])
     if (any(bounds < 1 | bounds > n)) stop("行号超出 1 至 ", n, " 的范围。")
     seq.int(bounds[1], bounds[length(bounds)])

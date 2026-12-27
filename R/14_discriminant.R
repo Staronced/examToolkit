@@ -51,7 +51,7 @@ da_controls <- function(df, vars) {
     ),
     shiny::tags$details(
       shiny::tags$summary("待判数据与个案复算"),
-      shiny::helpText("分组为空时自动判别。若用 0、99 或 ? 等表示待判，请在下方填写编码。"),
+      shiny::helpText("分组列为空的记录会自动作为待判对象。若数据用 0、99 或 ? 等特殊编码表示待判，请在下方填写。"),
       shiny::textInput("da_unknown", "额外待判编码（逗号分隔）", ""),
       shiny::textAreaInput("da_new", "新增待判记录（每行一条，按所选指标的顺序填写原始数值）",
                            placeholder = "例如 0, 100, 175, 0.19, 0.18", rows = 3),
@@ -61,7 +61,7 @@ da_controls <- function(df, vars) {
     shiny::tags$details(
       shiny::tags$summary("组序、误判代价与判别轴"),
       shiny::textInput("da_order", "指定组序（逗号分隔，留空按因子水平）", da_default_order(df, "group")),
-      shiny::helpText("二分类以第二组为阳性。代价只改变 Bayes 决策，默认相等。"),
+      shiny::helpText("二分类中默认第二组为阳性。误判代价只影响 Bayes 判别的决策边界，默认两者相等。"),
       shiny::numericInput("da_fn", "漏判阳性的代价", 1, min = .001),
       shiny::numericInput("da_fp", "误判为阳性的代价", 1, min = .001),
       shiny::selectInput("da_cut", "两类 Fisher 分界",
@@ -103,22 +103,22 @@ da_args <- function(input) {
     lines <- trimws(strsplit(new_cases, "[\r\n;；]+")[[1L]])
     new_cases <- strsplit(lines[nzchar(lines)], "[,，[:space:]]+")
     if (!length(new_cases) || any(lengths(new_cases) != length(vars))) {
-      stop("每行待判值的个数须等于候选指标数，顺序为 ", paste(vars, collapse = "、"))
+      stop("每行新增待判记录的数值个数必须等于候选指标数，顺序为 ", paste(vars, collapse = "、"), "。")
     }
     new_cases <- do.call(rbind, new_cases)
   }
   if (is.null(dim(new_cases))) new_cases <- rbind(new_cases)
   if (all(vars %in% colnames(new_cases))) new_cases <- new_cases[, vars, drop = FALSE]
-  if (ncol(new_cases) != length(vars)) stop("待判数据列数与所选指标数不符。")
+  if (ncol(new_cases) != length(vars)) stop("新增待判数据的列数与所选指标数不符。")
   x <- suppressWarnings(matrix(as.numeric(as.matrix(new_cases)), ncol = length(vars)))
-  if (any(!is.finite(x))) stop("手输待判指标须全为有限数值。")
+  if (any(!is.finite(x))) stop("手动输入的待判指标必须全部为有限数值。")
   colnames(x) <- vars
   x
 }
 
 .da_random_train <- function(index, fraction, seed) {
-  if (!is.finite(fraction) || fraction <= 0 || fraction >= 1) stop("训练比例须在 0 和 1 之间。")
-  if (!is.finite(seed) || seed < 0 || seed > .Machine$integer.max) stop("请填写有效的随机种子。")
+  if (!is.finite(fraction) || fraction <= 0 || fraction >= 1) stop("训练集比例必须严格在 0 与 1 之间。")
+  if (!is.finite(seed) || seed < 0 || seed > .Machine$integer.max) stop("请填写非负整数作为随机种子。")
   had_seed <- exists(".Random.seed", .GlobalEnv, inherits = FALSE)
   if (had_seed) old_seed <- get(".Random.seed", .GlobalEnv)
   on.exit(if (had_seed) assign(".Random.seed", old_seed, .GlobalEnv) else rm(".Random.seed", envir = .GlobalEnv))
@@ -128,10 +128,10 @@ da_args <- function(input) {
 
 .da_data <- function(data, vars, id_col, group, cfg) {
   if (length(group) != 1L || !length(vars) || anyDuplicated(vars) || !all(c(vars, group, id_col) %in% names(data))) {
-    stop("请选定分组列及至少一个数值指标，指标不可重复。")
+    stop("请选定 1 个分组列及至少 1 个数值指标，且指标不能重复。")
   }
-  if (any(c(group, id_col) %in% vars)) stop("分组与编号不得用作判别指标。")
-  if (!all(vapply(data[vars], is.numeric, logical(1)))) stop("判别指标须是数值列。")
+  if (any(c(group, id_col) %in% vars)) stop("分组列与编号列不能同时作为判别指标。")
+  if (!all(vapply(data[vars], is.numeric, logical(1)))) stop("所有判别指标都必须为数值列。")
   x <- as.matrix(data.frame(lapply(data[vars], as.numeric), check.names = FALSE))
   id <- if (length(id_col)) as.character(data[[id_col]]) else as.character(exam_file_rows(data))
   g <- data[[group]]
@@ -141,7 +141,7 @@ da_args <- function(input) {
   if (!length(group_order)) group_order <- intersect(trimws(levels(factor(g))), label)
   group_order <- as.character(group_order)
   if (anyDuplicated(group_order) || !setequal(stats::na.omit(label), group_order)) {
-    stop("手工组序应完整列出各已知组，每组一次。请检查待判编码。")
+    stop("手工指定的组序须完整列出所有已知组别且每组仅出现一次，请核对组名及待判编码。")
   }
 
   extra <- .da_new_matrix(cfg$new_cases, vars)
@@ -154,9 +154,9 @@ da_args <- function(input) {
   }
   if (length(cfg$transform_vars)) {
     cols <- cfg$transform_vars
-    if (!all(cols %in% vars) || !is.finite(cfg$power)) stop("请核对变换指标和 Box-Cox 幂。")
+    if (!all(cols %in% vars) || !is.finite(cfg$power)) stop("请核对需变换的指标名称及 Box-Cox 幂次。")
     a <- x[, cols, drop = FALSE]
-    if (any(a <= 0, na.rm = TRUE)) stop("Box-Cox 变换要求正值，请核查 ", paste(cols, collapse = "、"))
+    if (any(a <= 0, na.rm = TRUE)) stop("Box-Cox 变换要求原始取值全部为正数，请检查 ", paste(cols, collapse = "、"), "。")
     x[, cols] <- if (cfg$power == 0) log(a) else expm1(cfg$power * log(a)) / cfg$power
   }
   good <- rowSums(!is.finite(x)) == 0
@@ -166,16 +166,16 @@ da_args <- function(input) {
   if (cfg$validation == "split") train <- .da_random_train(known, cfg$train_fraction, cfg$seed)
   if (cfg$validation == "external") {
     if (!length(cfg$test_col) || !cfg$test_col %in% names(data) || cfg$test_col %in% c(vars, group)) {
-      stop("请选择独立于分组与指标的考核标记列。")
+      stop("请选择独立于分组列和判别指标之外的考核标记列。")
     }
     mark <- as.character(data[[cfg$test_col]][known])
-    if (anyNA(mark) || any(!nzchar(trimws(mark)))) stop("部分已知组别的记录缺少考核标记，请补齐标记或排除相应行。")
+    if (anyNA(mark) || any(!nzchar(trimws(mark)))) stop("部分已知组别的记录缺少考核标记，请补齐标记或先排除这些行。")
     train <- known[mark != cfg$test_value]
   }
   test <- setdiff(known, train)
-  if (cfg$validation %in% c("external", "split") && !length(test)) stop("考核集为空，请核对标记或留出比例。")
+  if (cfg$validation %in% c("external", "split") && !length(test)) stop("考核集为空，请检查考核组标记值或留出比例。")
   if (nlevels(y) < 2 || any(table(y[train]) < 2)) {
-    stop("训练集至少需要两组，每组至少有两条完整记录。请检查分组列、待判编码或留出比例。")
+    stop("训练集至少需要两个组别，且每组至少包含 2 条完整记录。请核对分组列、待判编码或留出比例。")
   }
   role <- rep("待判", nrow(x))
   role[!good] <- "缺失或非有限"
@@ -229,9 +229,9 @@ da_args <- function(input) {
   vars <- colnames(sc$W)
   if (cfg$selection == "all") return(list(vars = vars))
   selected <- cfg$keep
-  if (!all(selected %in% vars) || anyDuplicated(selected)) stop("强制保留项须在候选指标内且不能重复。")
+  if (!all(selected %in% vars) || anyDuplicated(selected)) stop("强制保留的指标必须全部在候选指标之内，且不能重复。")
   if (length(selected) && !.da_invertible(sc$W[selected, selected, drop = FALSE])) {
-    stop("强制保留项存在组内常量或完全共线。")
+    stop("强制保留的指标存在组内常数或完全共线，无法参与判别。")
   }
   steps <- list()
   examined <- list()
@@ -320,20 +320,20 @@ da_args <- function(input) {
   priors <- list(sample = sc$counts / sc$n, equal = rep(1 / sc$k, sc$k))
   if (is.numeric(prior)) {
     if (length(prior) != sc$k || any(!is.finite(prior)) || any(prior <= 0)) {
-      stop("自定先验须提供每组一个正数，当前组序为 ", paste(sc$groups, collapse = "、"))
+      stop("自定义先验须为每组提供一个正数，当前组序为 ", paste(sc$groups, collapse = "、"), "。")
     }
     if (!is.null(names(prior))) {
-      if (!setequal(names(prior), sc$groups)) stop("先验名称与实际组别不符。")
+      if (!setequal(names(prior), sc$groups)) stop("自定义先验的组名与实际组别不符，请核对。")
       prior <- prior[sc$groups]
     }
     priors$custom <- prior / sum(prior)
-  } else if (!prior %in% names(priors)) stop("请选择样本、等先验或自定各组比例。")
+  } else if (!prior %in% names(priors)) stop("先验概率设置应选择样本构成、各类相等或自定义各组比例。")
   priors
 }
 
 .da_fit <- function(x, y, cfg, priors = NULL) {
   sc <- .da_scatter(x, y)
-  if (!.da_invertible(sc$pooled)) stop("合并协方差矩阵奇异。请剔除组内常数或共线指标，或用逐步偏 F 筛选。")
+  if (!.da_invertible(sc$pooled)) stop("合并协方差矩阵奇异，无法求逆。请剔除组内常数或完全共线指标，或开启逐步偏 F 筛选。")
   if (is.null(priors)) priors <- .da_priors(sc, cfg$prior)
   valid <- vapply(sc$covariance, .da_invertible, logical(1))
   inv <- if (all(valid)) lapply(sc$covariance, function(s) chol2inv(chol(s)))
@@ -643,7 +643,7 @@ da_args <- function(input) {
     if (length(first_unknown)) first_unknown[1] else index[1]
   } else cfg$case
   j <- match(case_ix, index)
-  if (is.na(j)) stop("复算行号超出范围，或该行指标不完整。")
+  if (is.na(j)) stop("复算行号超出数据范围，或该行存在指标缺失。")
   case <- data.frame(编号 = table$编号[case_ix], 组别 = groups, 合并距离平方 = pred$pooled[j, ],
     各组距离平方 = pred$separate[j, ], 典则距离平方 = pred$projected[j, ],
     LDA分值 = pred$lda_score[j, ], LDA后验 = pred$post$lda[j, ],
@@ -677,7 +677,7 @@ da_args <- function(input) {
 ## 用完整训练集确定指标清单；嵌套留一时，不把首个入选指标当成预先指定的变量。
 .da_compare_sets <- function(d, cfg, selected, evaluation) {
   if (cfg$selection == "all") return(NULL)
-  if (!all(cfg$compare_vars %in% cfg$vars)) stop("对照指标需在候选项内。")
+  if (!all(cfg$compare_vars %in% cfg$vars)) stop("对照指标必须全部来自候选指标列表。")
   candidates <- list(全部候选 = cfg$vars)
   if (!cfg$nested && length(selected) > 1 && !length(cfg$keep)) candidates$首项 <- selected[1]
   if (length(cfg$compare_vars)) candidates$指定对照 <- cfg$compare_vars
@@ -733,7 +733,8 @@ da_args <- function(input) {
 }
 
 .da_formula <- function(b, vars) {
-  paste(sprintf("%+.5g × %s", b, vars), collapse = " ")
+  signs <- ifelse(b >= 0, "+", "−")
+  paste(sprintf("%s %.5g × %s", signs, abs(b), vars), collapse = " ")
 }
 
 # 用原始编码索引，解读时优先采用数据字典中的组名。
@@ -750,14 +751,15 @@ da_args <- function(input) {
 }
 
 # 待判数较少时逐条写结论，较多时按判别结果汇总。
-.da_pending_text <- function(references, decisions, labels, subject, unresolved = "无法估计") {
-  result <- paste("判为", labels[decisions])
-  result[decisions %in% "暂不归类"] <- "暂不归类"
+.da_pending_text <- function(references, decisions, labels, subject, unresolved = "因模型无法估计而暂不归类") {
+  chosen <- labels[decisions]
+  result <- paste0("判为", ifelse(is.na(chosen), "", .space_before_label(chosen)))
+  result[decisions %in% "暂不归类"] <- "位于判别边界上，暂不归类"
   result[is.na(decisions)] <- unresolved
   if (length(decisions) <= 5L) return(paste0(references, result, "。", collapse = ""))
   counts <- table(result)
   detail <- paste0(exam_count(as.numeric(counts), subject, full = FALSE), names(counts), collapse = "，")
-  paste0("待判的 ", exam_count(length(decisions), subject), "中，", detail, "。")
+  paste0("在待判的 ", exam_count(length(decisions), subject), "中，", detail, "。")
 }
 
 .da_method_title <- function(method) {
@@ -769,7 +771,7 @@ da_args <- function(input) {
   sc <- fit$sc
   display <- cfg$group_labels
   freq <- paste(display, exam_count(sc$counts, cfg$subject, full = FALSE), collapse = "，")
-  section <- sprintf("按 %s 分组，训练集共 %s（%s）。用 %d 项指标进行%s。",
+  section <- sprintf("按 %s 分组，训练集共 %s（%s），用 %d 项指标进行%s。",
                      group, exam_count(sc$n, cfg$subject), freq, ncol(sc$W), .da_method_title(cfg$method))
   counts <- table(tables$个案判别$用途)
   others <- character()
@@ -781,45 +783,49 @@ da_args <- function(input) {
   if (length(cfg$transform_vars)) {
     section <- paste0(section, "对 ", paste(cfg$transform_vars, collapse = "、"), " 作 ",
                       if (cfg$power == 0) "自然对数" else paste0("幂为 ", cfg$power, " 的 Box-Cox"),
-                      "变换，以下系数均对应变换后的输入。")
+                      "变换，以下系数均对应变换后的指标。")
   }
   if (cfg$selection != "all") {
-    rule <- if (cfg$selection == "stepwise") paste0("、剔除 F < ", cfg$f_out) else "、只进不出"
-    selection <- sprintf("按偏 F 逐项比较新增指标使 Wilks Λ 下降的程度（进入 F > %g%s），%d 项中保留 %d 项，即 %s。",
+    rule <- if (cfg$selection == "stepwise") paste0("，剔除阈值 F < ", cfg$f_out) else "，只进不出"
+    selection <- sprintf("按偏 F 检验逐项考察引入指标后 Wilks Λ 的下降幅度（进入阈值 F > %g%s），从 %d 项候选指标中保留 %d 项，即 %s。",
       cfg$f_in, rule, length(vars), ncol(sc$W), paste(colnames(sc$W), collapse = "、"))
     if (length(cfg$keep)) selection <- paste0(selection, "按题意强制保留 ", paste(cfg$keep, collapse = "、"), "。")
     single <- tables$单指标组间检验
     omitted <- single$指标[which(!single$是否入选 & single$P值 < cfg$alpha)]
     if (length(omitted)) selection <- paste0(selection, paste(omitted, collapse = "、"),
-      " 单独检验有组间差异，但在已选指标之外未达到保留标准。")
+      " 虽然单独检验存在组间差异，但在控制已入选指标后未达到继续引入的标准。")
     section <- c(section, selection)
   }
   test <- tables$均值向量检验
   test_note <- if (!is.finite(test$P值)) "无法检验组间均值差异" else if (test$P值 >= cfg$alpha) {
     "组间均值差异未达显著水平"
   } else if (sc$k == 2L) "两组均值差异显著" else "至少有两组的均值差异显著"
-  means <- sprintf("%s的 Wilks Λ = %.4f，F(%g, %g) = %.3f，%s。%s。",
+  means <- sprintf("%s结果显示 Wilks Λ = %.4f，F(%g, %g) = %.3f，%s，%s。",
     test$检验, test$Wilks_Λ, test$分子自由度, test$分母自由度, test$F值, p_phrase(test$P值), test_note)
   if (sc$k > 2) {
     pairs <- tables$重心间距离检验
     closest <- pairs[which.min(pairs$合并马氏距离平方), ]
-    means <- paste0(means, sprintf("按合并协方差，%s 与 %s 的重心距离最小，马氏距离平方为 %.3f。",
-      display[closest$组一], display[closest$组二], closest$合并马氏距离平方))
+    g1 <- display[closest$组一]
+    g2 <- display[closest$组二]
+    sp1 <- if (grepl("[A-Za-z0-9]$", g1)) " " else ""
+    sp2 <- if (grepl("[A-Za-z0-9]$", g2)) " " else ""
+    means <- paste0(means, sprintf("按合并协方差计算，%s%s与%s%s的重心最接近，马氏距离平方为 %.3f。",
+      g1, sp1, .space_before_label(g2), sp2, closest$合并马氏距离平方))
   }
   box <- tables$协方差齐性
   if (!all(fit$valid)) {
     note <- paste0(paste(display[!fit$valid], collapse = "、"),
-      "的协方差矩阵不可逆。Box M 检验、各组马氏距离及 QDA 无法估计。")
+      " 的组内协方差矩阵不可逆，因此 Box M 检验、分组马氏距离及 QDA 均无法估计。")
   } else if (is.na(box$P值)) {
-    note <- "样本不足以使用 Box M 的卡方近似，协方差齐性未能判定。"
+    note <- "各组样本量不足以满足 Box M 检验的卡方近似条件，协方差齐性未能判定。"
   } else {
-    note <- sprintf("Box M 检验的近似 χ² = %.4f，自由度 %d，%s（检验水准 %g）。",
+    note <- sprintf("Box M 检验的近似 χ² = %.4f，自由度为 %d，%s（检验水准 α = %g）。",
       box$近似卡方, box$自由度, p_phrase(box$P值), cfg$alpha)
     note <- paste0(note, if (box$P值 < cfg$alpha)
-      "各组协方差矩阵差异显著，二次判别可反映各组的离散程度和相关结构。" else
-      "组间协方差差异未达显著水平，可合并估计。")
+      "各组协方差矩阵存在显著差异，二次判别（QDA）可刻画各组不同的离散程度和相关结构。" else
+      "未见各组协方差矩阵存在显著差异，采用合并协方差阵较为合理。")
     parameters <- ncol(sc$W) * (ncol(sc$W) + 1)/2
-    note <- paste0(note, sprintf("QDA 每组需估计 %d 个协方差参数，样本量最小的一组有 %s。",
+    note <- paste0(note, sprintf("另外，QDA 每组需单独估计 %d 个协方差参数，当前样本量最小的一组有 %s。",
                                 parameters, exam_count(min(sc$counts), cfg$subject)))
   }
   c(section, means, note)
@@ -829,44 +835,44 @@ da_args <- function(input) {
   sc <- fit$sc
   f <- fit$fisher
   display <- cfg$group_labels
-  distance <- "距离法按马氏距离平方最小归类。各组使用自己的协方差时，分散较大的组可能占优。"
+  distance <- "距离判别法按到各组重心的马氏距离平方最小原则归类。若各组分别使用自己的协方差矩阵，散布更宽的组对应更小的标准化距离，因而更容易占优。"
   if (sc$k == 2) {
     w <- tables$两组距离差函数
-    distance <- paste0(distance, sprintf("合并协方差时，令 W 为第一组与第二组距离平方之差的一半，W = %.5g %s。W < 0 判为 %s，W > 0 判为 %s，等于 0 暂不归类。",
-      w$常数, .da_formula(unlist(w[-1]), colnames(sc$W)), display[1], display[2]))
+    distance <- paste0(distance, sprintf("使用合并协方差时，令 W 为到第一组与第二组马氏距离平方之差的一半，即 W = %.5g %s。当 W < 0 时判为%s，W > 0 时判为%s，W = 0 时暂不归类。",
+      w$常数, .da_formula(unlist(w[-1]), colnames(sc$W)), .space_before_label(display[1]), .space_before_label(display[2])))
   }
-  fisher <- "各组重心相同，无有效典则轴。"
+  fisher <- "各组重心完全相同，无法构造有效的典则判别轴。"
   if (length(f)) {
     power <- tables$典则判别力与序贯检验
     strongest <- which.max(abs(f$e[, 1] * sqrt(diag(sc$pooled))))
-    fisher <- sprintf("Fisher 判别求得 %d 条非零典则轴，第一轴离差特征根为 %.4f，占判别信息的 %.2f%%。第一轴组内标准化系数绝对值最大的是 %s。原始得分 LD1 = %s，中心化得分为 LD1 %s %.5g。",
+    fisher <- sprintf("Fisher 判别求得 %d 条非零典则判别轴，第一轴的特征根（组间与组内离差之比）为 %.4f，贡献了 %.2f%% 的判别信息。按组内标准化系数绝对值排序，对第一轴贡献最大的指标是 %s。未中心化的第一轴得分为 LD1 = %s，中心化后为 LD1 %s %.5g。",
       ncol(f$e), f$roots[1], 100*power$判别贡献率[1], colnames(sc$W)[strongest],
-      sub("^[+]", "", .da_formula(f$e[, 1], colnames(sc$W))),
+      sub("^\\+ ", "", .da_formula(f$e[, 1], colnames(sc$W))),
       if (f$centre[1] < 0) "+" else "−", abs(f$centre[1]))
     if (sc$k == 2) {
-      cut <- switch(cfg$fisher_cut, midpoint = "两组重心中点", weighted = "样本量加权重心", custom = "自定界值")
-      fisher <- paste0(fisher, sprintf("两组原始得分重心分别为 %.4f 和 %.4f，按%s %.4f 分界，低于界值判为 %s，高于界值判为 %s。",
-        f$centres[1, 1], f$centres[2, 1], cut, f$cut, display[1], display[2]))
+      cut <- switch(cfg$fisher_cut, midpoint = "两组重心中点", weighted = "样本量加权重心", custom = "自定义界值")
+      fisher <- paste0(fisher, sprintf("两组在第一轴上的原始得分重心分别为 %.4f 和 %.4f，按%s %.4f 分界，低于界值判为%s，高于界值判为%s。",
+        f$centres[1, 1], f$centres[2, 1], cut, f$cut, .space_before_label(display[1]), .space_before_label(display[2])))
     } else {
-      fisher <- paste0(fisher, sprintf("各轴的合并组内方差已归一为 1，按前 %d 轴到各重心的欧氏距离归类，保留 %.2f%% 的判别信息。",
+      fisher <- paste0(fisher, sprintf("各典则轴的合并组内方差已归一为 1，按前 %d 轴投影点到各组重心的欧氏距离最近原则归类，保留了 %.2f%% 的判别信息。",
         f$axes, 100*power$累计贡献率[f$axes]))
     }
   }
   prior <- paste(sprintf("%s %.4g", display, tables$组重心与先验$使用先验), collapse = "，")
-  source <- if (identical(cfg$prior, "sample")) "以训练集中各组的比例为先验概率，即" else "采用的先验概率为"
-  bayes <- paste0("正态 Bayes 判别", source, prior,
-    "。LDA 共用协方差矩阵，QDA 分组估计协方差矩阵，并在判别得分中减去各组对数行列式的一半。")
+  source <- if (identical(cfg$prior, "sample")) "以训练集中各组的比例作为先验概率，即" else "采用指定的先验概率，即"
+  bayes <- paste0("正态 Bayes 判别", source, .space_before_label(prior),
+    "。其中 LDA 假定各组共用同一协方差矩阵，QDA 则分别估计各组协方差矩阵，并在判别得分中减去各组协方差矩阵对数行列式的一半，以反映各组散布范围的差异。")
   if (sc$k == 2) {
-    bayes <- paste0(bayes, sprintf("以 %s 为阳性，漏判与误报代价分别为 %g、%g，阳性后验概率大于 %.5g 时判为阳性，等于界值暂不归类。",
-      display[2], cfg$fn_cost, cfg$fp_cost, cfg$fp_cost/(cfg$fn_cost + cfg$fp_cost)))
-  } else bayes <- paste0(bayes, "判入后验概率最大的组，并列时暂不归类。")
+    bayes <- paste0(bayes, sprintf("以%s为阳性组，漏判与误报代价分别为 %g 和 %g，当阳性后验概率大于 %.5g 时判为阳性，恰好等于界值时暂不归类。",
+      .space_before_label(display[2]), cfg$fn_cost, cfg$fp_cost, cfg$fp_cost/(cfg$fn_cost + cfg$fp_cost)))
+  } else bayes <- paste0(bayes, "将对象归入后验概率最大的组，若最高概率并列则暂不归类。")
   c(distance, fisher, bayes)
 }
 
 .da_report_case <- function(cases, cfg, concise = FALSE) {
   row <- cases$table[cases$case_ix, ]
   reference <- cfg$references[cases$case_ix]
-  if (is.na(row$判定)) return(paste0("所选判别函数无法估计，", reference, "暂不归类。"))
+  if (is.na(row$判定)) return(paste0("由于所选判别函数无法估计，", reference, "暂不归类。"))
   values <- cases$case
   score <- switch(cfg$method, pooled = values$合并距离平方, separate = values$各组距离平方,
                   fisher = values$典则距离平方, lda = values$LDA后验, qda = values$QDA后验)
@@ -876,20 +882,23 @@ da_args <- function(input) {
   } else {
     quantities <- paste(sprintf("%.5g", score), collapse = "、")
     groups <- paste(cfg$group_labels, collapse = if (length(score) == 2L) "和" else "、")
+    if (length(score) == 2L && grepl("^[A-Za-z0-9]", cfg$group_labels[2])) {
+      groups <- paste0(cfg$group_labels[1], "和 ", cfg$group_labels[2])
+    }
     if (bayes) {
-      detail <- sprintf("%s属于%s的后验概率分别为 %s", reference, groups, quantities)
+      detail <- sprintf("%s属于%s的后验概率分别为 %s", reference, .space_before_label(groups), quantities)
     } else {
       distance <- if (cfg$method == "fisher") "投影距离" else "马氏距离"
-      detail <- sprintf("%s到%s重心的%s平方分别为 %s", reference, groups, distance, quantities)
+      detail <- sprintf("%s到%s重心的%s平方分别为 %s", reference, .space_before_label(groups), distance, quantities)
     }
   }
   result <- if (row$判定 == "暂不归类") "恰好位于判别边界上，暂不归类" else
-    paste("判为", cfg$group_labels[row$判定])
+    paste0("判为", .space_before_label(cfg$group_labels[row$判定]))
   note <- paste0(detail, "，", result, "。")
   if (bayes && !concise) {
     if (nrow(values) == 2) {
       margin <- abs(score[2] - cfg$fp_cost/(cfg$fn_cost + cfg$fp_cost))
-      note <- paste0(note, sprintf("阳性后验概率与界值相差 %.2f 个百分点。", margin*100))
+      note <- paste0(note, sprintf("其阳性后验概率距离判别界值相差 %.2f 个百分点。", margin*100))
     } else {
       margin <- -diff(sort(score, decreasing = TRUE)[1:2])
       note <- paste0(note, sprintf("最高与次高后验概率相差 %.2f 个百分点。", margin*100))
@@ -944,27 +953,29 @@ da_args <- function(input) {
   main <- summary[summary$方法 == .da_labels(cfg$primary), ]
   count <- function(n) exam_count(n, cfg$subject, full = FALSE)
   note <- paste(vapply(seq_len(nrow(main)), function(i) .da_rate_sentence(main[i, ], cfg$subject), character(1)), collapse = "")
-  note <- paste0(note, if (is.null(validation)) "回代错判率反映判别函数在训练集上的表现。" else
+  note <- paste0(note, if (is.null(validation)) "回代错判率反映判别函数在建模训练集上的拟合表现。" else
     switch(cfg$validation,
       loo = if (cfg$nested) {
-        if (identical(cfg$prior, "sample")) "每折重新筛选和拟合，样本先验随训练集更新。" else "每折重新筛选和拟合，指定先验保持不变。"
+        if (identical(cfg$prior, "sample")) "留一交叉验证时每折均重新筛选指标并拟合模型，样本先验随训练折同步更新。" else
+          "留一交叉验证时每折均重新筛选指标并拟合模型，指定先验保持不变。"
       } else if (cfg$selection == "all") {
-        "留一法固定先验，每次留出一条记录，用其余数据重新拟合。"
-      } else "留一法沿用完整训练集选出的指标与先验，每次重新拟合判别函数。",
-      split = sprintf("随机抽取 %.1f%% 的数据作为训练集（随机种子 %d），其余用于考核。", 100*cfg$train_fraction, cfg$seed),
-      external = "用训练集筛选指标、估计参数，再在独立考核集上检验判别效果。"))
+        "留一法固定先验概率，每次留出 1 条记录，用其余数据重新拟合判别函数并对其进行预测。"
+      } else "留一法沿用完整训练集选出的指标与先验，每次留出 1 条记录重新拟合判别函数。",
+      split = sprintf("按随机种子 %d 抽取 %.1f%% 的已知样本作为训练集，其余作为独立考核集。", cfg$seed, 100*cfg$train_fraction),
+      external = "先在训练集上筛选指标并估计参数，再在外部考核集上检验判别效果。"))
   if (!is.null(validation) && all(main$覆盖率 == 1)) {
     diff <- 100 * (main$错判率[2] - main$错判率[1])
-    note <- paste0(note, if (diff == 0) "本次考核与回代错判率相同。" else
+    note <- paste0(note, if (diff == 0) "本次考核错判率与回代错判率相同。" else
       sprintf("考核错判率较回代%s %.2f 个百分点。", if (diff > 0) "高" else "低", abs(diff)))
   }
   comparison_sets <- tables$不同指标组合LDA
   if (length(comparison_sets)) {
     rows <- if (is.null(validation)) comparison_sets$考核 == "回代" else comparison_sets$考核 != "回代"
     subset <- comparison_sets[rows, ]
-    snippets <- ifelse(is.na(subset$错判率), paste0(subset$方案, "未能估计"),
-      sprintf("%s%s错判 %d/%d", subset$方案, subset$考核, subset$错判, subset$已判))
-    note <- c(note, paste0("用同一批数据比较不同指标组合的 LDA 错判率。", paste(snippets, collapse = "，"), "。"))
+    plan_name <- ifelse(subset$方案 == "首项", "仅用首项入选指标", subset$方案)
+    snippets <- ifelse(is.na(subset$错判率), paste0(plan_name, "方案未能估计"),
+      sprintf("%s方案%s错判 %d/%d", plan_name, subset$考核, subset$错判, subset$已判))
+    note <- c(note, paste0("在同一批数据上比较不同指标组合的 LDA 错判率，", paste(snippets, collapse = "，"), "。"))
   }
   section <- summary[summary$考核 == utils::tail(summary$考核, 1), ]
   prior <- if (is.numeric(cfg$prior)) "custom" else cfg$prior
@@ -972,7 +983,7 @@ da_args <- function(input) {
   if (any(pair$已判 < pair$样本)) return(c(note, "部分记录未能归类，LDA 与 QDA 分别按各自已判总数计算错判率。"))
   comparison <- sprintf("采用相同先验时，LDA 与 QDA 的%s错判率分别为 %.2f%% 和 %.2f%%。",
     pair$考核[1], 100*pair$错判率[1], 100*pair$错判率[2])
-  if (pair$错判[1] == pair$错判[2]) comparison <- paste0(comparison, "两法错判数相同，LDA 需估计的参数较少。")
+  if (pair$错判[1] == pair$错判[2]) comparison <- paste0(comparison, "两法错判数相同，但 LDA 需估计的参数更少。")
   if (!is.null(pair$漏判)) {
     q <- section[match(.da_labels(c("qda_sample", "qda_equal")), section$方法), ]
     missed <- if (pair$漏判[1] == pair$漏判[2]) {
@@ -981,10 +992,10 @@ da_args <- function(input) {
     comparison <- paste0(comparison, missed)
     if (all(q$已判 == q$样本) && diff(range(tables$组重心与先验$样本构成)) > 0) {
       change <- if (q$漏判[1] == q$漏判[2] && q$误报[1] == q$误报[2]) {
-        sprintf("均漏判 %s、误报 %s。", count(q$漏判[1]), count(q$误报[1]))
-      } else sprintf("分别漏判 %s、%s，误报 %s、%s。", count(q$漏判[1]), count(q$漏判[2]),
-                     count(q$误报[1]), count(q$误报[2]))
-      comparison <- paste0(comparison, "QDA 采用样本先验和等先验时，", change)
+        sprintf("QDA 采用样本先验与等先验时两类错误数相同，均漏判 %s、误报 %s。", count(q$漏判[1]), count(q$误报[1]))
+      } else sprintf("QDA 采用样本先验时漏判 %s、误报 %s，改用等先验后漏判 %s、误报 %s。",
+                     count(q$漏判[1]), count(q$误报[1]), count(q$漏判[2]), count(q$误报[2]))
+      comparison <- paste0(comparison, change)
     }
   }
   c(note, comparison)
@@ -995,11 +1006,13 @@ da_args <- function(input) {
   method <- cfg$method
   if (method %in% c("separate", "qda") && !all(fit$valid)) return(NULL)
   if (method %in% c("lda", "qda")) {
-    prior <- if (is.numeric(cfg$prior)) "自定先验" else if (cfg$prior == "sample") "样本先验" else "等先验"
+    prior <- if (is.numeric(cfg$prior)) "自定义先验" else if (cfg$prior == "sample") "样本先验" else "等先验"
     prob <- paste(sprintf("%.4g", tables$组重心与先验$使用先验), collapse = "、")
     rule <- if (length(groups) == 2L) {
-      sprintf("漏判与误报代价比为 %g∶%g，%s的后验概率超过 %.5g 时判入该组。",
-              cfg$fn_cost, cfg$fp_cost, groups[2], cfg$fp_cost / (cfg$fp_cost + cfg$fn_cost))
+      cost_note <- if (cfg$fn_cost == cfg$fp_cost) "漏判与误报代价相等" else
+        sprintf("漏判与误报代价分别为 %g 和 %g", cfg$fn_cost, cfg$fp_cost)
+      sprintf("%s，%s的后验概率超过 %.5g 时判入该组。",
+              cost_note, groups[2], cfg$fp_cost / (cfg$fp_cost + cfg$fn_cost))
     } else "按最大后验概率归类。"
     priors <- tables$组重心与先验$使用先验
     setting <- if (diff(range(priors)) < 1e-10) sprintf("各组先验概率均为 %.4g", priors[1]) else paste0(prior, "依次为 ", prob)
@@ -1012,8 +1025,8 @@ da_args <- function(input) {
   f <- fit$fisher
   if (!length(f)) return("各组重心相同，无有效典则轴，无法用 Fisher 法归类。")
   if (length(groups) == 2L) {
-    return(sprintf("两组的原始得分重心为 %.4g、%.4g。得分低于 %.5g 判入 %s，高于该值判入 %s。",
-                   f$centres[1, 1], f$centres[2, 1], f$cut, groups[1], groups[2]))
+    return(sprintf("两组在第一典则轴上的原始得分重心为 %.4g、%.4g，得分低于 %.5g 判入%s，高于该值判入%s。",
+                   f$centres[1, 1], f$centres[2, 1], f$cut, .space_before_label(groups[1]), .space_before_label(groups[2])))
   }
   power <- tables$典则判别力与序贯检验
   sprintf("前 %d 条典则轴累计贡献率为 %.2f%%，按投影后欧氏距离最近的组重心归类。",
@@ -1057,7 +1070,7 @@ da_args <- function(input) {
   if (cfg$selection != "all") {
     keep <- paste(colnames(sc$W), collapse = "、")
     chosen <- if (nchar(keep) <= 32L) keep else paste0(ncol(sc$W), " 项指标")
-    indicators <- paste0("用", if (cfg$selection == "forward") "前进法" else "逐步法", "选出 ", chosen, "，")
+    indicators <- paste0("用", if (cfg$selection == "forward") "向前法" else "逐步法", "选出 ", chosen, "，")
   }
   transform <- if (length(cfg$transform_vars)) {
     paste0("对 ", paste(cfg$transform_vars, collapse = "、"), if (cfg$power == 0) " 取自然对数后，" else
@@ -1186,15 +1199,15 @@ da_args <- function(input) {
 }
 
 .da_check <- function(cfg) {
-  if (cfg$selection != "all" && (!is.finite(cfg$f_in) || cfg$f_in < 0)) stop("进入 F 必须为非负数。")
+  if (cfg$selection != "all" && (!is.finite(cfg$f_in) || cfg$f_in < 0)) stop("进入 F 界值必须为非负数。")
   if (cfg$selection == "stepwise" && (!is.finite(cfg$f_out) || cfg$f_in < cfg$f_out || cfg$f_out < 0)) {
-    stop("F 界值须满足进入值 ≥ 剔除值 ≥ 0。")
+    stop("F 界值须满足进入值不小于剔除值，且均为非负数。")
   }
-  if (!is.finite(cfg$alpha) || cfg$alpha <= 0 || cfg$alpha >= 1) stop("检验水准须在 0 与 1 之间。")
-  if (any(!is.finite(c(cfg$fn_cost, cfg$fp_cost))) || min(cfg$fn_cost, cfg$fp_cost) <= 0) stop("误判代价须为正数。")
-  if (cfg$fisher_cut == "custom" && !is.finite(cfg$cut_value)) stop("请填写 Fisher 原始得分界值。")
+  if (!is.finite(cfg$alpha) || cfg$alpha <= 0 || cfg$alpha >= 1) stop("检验水准 α 必须严格在 0 与 1 之间。")
+  if (any(!is.finite(c(cfg$fn_cost, cfg$fp_cost))) || min(cfg$fn_cost, cfg$fp_cost) <= 0) stop("漏判和误报代价必须为正数。")
+  if (cfg$fisher_cut == "custom" && !is.finite(cfg$cut_value)) stop("请填写有效的 Fisher 原始得分界值。")
   if (!is.finite(cfg$axes) || cfg$axes < 0 || cfg$axes %% 1 != 0) stop("判别轴数应为非负整数。")
-  if (!is.finite(cfg$case) || cfg$case < 0 || cfg$case %% 1 != 0) stop("个案行号应为非负整数。")
+  if (!is.finite(cfg$case) || cfg$case < 0 || cfg$case %% 1 != 0) stop("复算个案行号应为非负整数。")
 }
 
 #' 对已知分组 group 的数值指标 vars 比较距离、Fisher 及正态 Bayes 判别。
@@ -1233,7 +1246,7 @@ run_da <- function(data, vars, id_col = NULL, group,
   if (added > 0L) {
     cfg$references <- c(cfg$references, sprintf("新增的第 %d 条记录", seq_len(added)))
   }
-  if (nlevels(y) > 2 && (fn_cost != 1 || fp_cost != 1)) stop("漏判和误报代价仅用于两组判别。")
+  if (nlevels(y) > 2 && (fn_cost != 1 || fp_cost != 1)) stop("漏判和误报代价仅适用于两组判别。")
   full <- .da_scatter(d$x[d$train, , drop = FALSE], y)
   selected <- .da_select(full, cfg)
   sel_tables <- .da_selection_tables(full, selected)
@@ -1244,11 +1257,11 @@ run_da <- function(data, vars, id_col = NULL, group,
   if (!length(selected$vars)) {
     single <- sel_tables$单指标组间检验
     best <- which.max(single$偏F)
-    lead <- if (length(best)) sprintf("%s 的偏 F 最大，为 %.3f（%s）。",
-      single$指标[best], single$偏F[best], p_phrase(single$P值[best])) else "各指标的偏 F 均不可估计。"
+    lead <- if (length(best)) sprintf("候选指标中 %s 的偏 F 值最大，为 %.3f（%s）。",
+      single$指标[best], single$偏F[best], p_phrase(single$P值[best])) else "各候选指标的偏 F 值均无法估计。"
     meta$brief <- c(分析方法 = sprintf("训练集共 %s，分为 %d 组，按偏 F 筛选 %d 项指标。",
                                       exam_count(full$n, cfg$subject), full$k, length(vars)),
-                    筛选结果 = paste0(lead, "无指标超过进入界值 ", f_in, "，未建立判别函数。"))
+                    筛选结果 = paste0(lead, "无指标超过进入界值 ", f_in, "，因此未建立判别函数。"))
     note <- paste(meta$brief, collapse = "\n\n")
     return(new_exam_res("da", "判别分析 · 无指标入选", code, sel_tables, report_text = note, meta = meta))
   }
@@ -1278,12 +1291,12 @@ run_da <- function(data, vars, id_col = NULL, group,
   }
   dictionary <- exam_dictionary(data)
   key <- dictionary$值标签[dictionary$变量 == group]
-  if (nzchar(key)) notes <- c(paste0("分组编码为 ", key, "。"), notes)
+  if (nzchar(key)) notes <- c(paste0("分组编码对应关系为", .space_before_label(key), "。"), notes)
   if (group %in% attr(data, "exam_derived")) {
-    notes <- c(notes, "组别由前一步分析生成，错判率衡量对该分组的复现程度。")
+    notes <- c(notes, "当前分组由前一步分析生成，此处的错判率仅衡量判别函数对该分组的复现程度。")
   }
   if (any(vars %in% attr(data, "exam_scores")) && validation != "none") {
-    notes <- c(notes, "考核沿用已有得分，仅重拟合判别函数。验证整个流程时需在训练集内重新估计降维方向，再投影考核集。")
+    notes <- c(notes, "考核过程沿用了前一步已算出的得分，仅重新拟合判别函数。若需严格验证全流程，应在训练集内重新估计降维方向，再将考核集投影过去。")
   }
   meta$brief <- .da_brief(fit, cfg, tables, main, cases, group %in% attr(data, "exam_derived"))
   plots <- .da_plots(fit, pred, d, rates, cfg$group_labels)

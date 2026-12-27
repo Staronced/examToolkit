@@ -206,7 +206,7 @@
     }
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     if (e.target.closest('input, select, textarea, [contenteditable="plaintext-only"], .selectize-control, .dropdown-menu')) return;
-    if (e.key === ' ' && e.target.closest('button, a')) return;
+    if (e.key === ' ' && e.target.closest('button, a, summary')) return;
     const reader = focused || all('.reader').find(el => el.getClientRects().length);
     if (!reader || !['ArrowDown', 'ArrowUp', ' '].includes(e.key)) return;
     e.preventDefault();

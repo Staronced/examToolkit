@@ -53,7 +53,7 @@ run_ancova <- function(data, y, group, base, ref = NULL,
   cols <- c(y, group, base)
   if (anyDuplicated(cols)) stop("结局、分组、基线变量不能重复。")
   miss <- setdiff(cols, names(data))
-  if (length(miss) > 0) stop("Missing variables: ", paste(miss, collapse = ", "))
+  if (length(miss) > 0) stop("数据中缺少以下变量，请核对列名，缺少项为 ", paste(miss, collapse = "、"), "。")
 
   df <- data[, cols, drop = FALSE]
   df <- df[stats::complete.cases(df), , drop = FALSE]
@@ -136,7 +136,7 @@ run_ancova <- function(data, y, group, base, ref = NULL,
   rownames(a1_bg) <- .unbt(rownames(a1_bg))
   rownames(d1_anc) <- .unbt(rownames(d1_anc))
   ss_order_df <- data.frame(
-    Order_or_Type = c("Type I (先Group后Base): Group", "Type I (先Base后Group): Group", "Type II/III (drop1偏检验): Group", "Type II/III (drop1偏检验): Base"),
+    Order_or_Type = c("I 型顺序检验（先分组后基线）的分组项", "I 型顺序检验（先基线后分组）的分组项", "II/III 型偏检验（drop1）的分组项", "II/III 型偏检验（drop1）的基线项"),
     Sum_Sq = round(c(a1_gb[group, "Sum Sq"], a1_bg[group, "Sum Sq"], d1_anc[group, "Sum of Sq"], d1_anc[base, "Sum of Sq"]), 4),
     F_value = round(c(a1_gb[group, "F value"], a1_bg[group, "F value"], d1_anc[group, "F value"], d1_anc[base, "F value"]), 4),
     P_fmt = fmt_p(c(a1_gb[group, "Pr(>F)"], a1_bg[group, "Pr(>F)"], d1_anc[group, "Pr(>F)"], d1_anc[base, "Pr(>F)"])),
@@ -218,7 +218,7 @@ run_ancova <- function(data, y, group, base, ref = NULL,
       graphics::arrows(mx, my, x_bar, adj_means_df$Adj_Mean[i], length = 0.07, lty = 3, col = pal[i], lwd = 1.3)
     }
     graphics::abline(v = x_bar, lty = 2, col = "grey40")
-    graphics::legend("topleft", c(lvls, "空心: 原始均值", "实心: 校正均值"),
+    graphics::legend("topleft", c(lvls, "空心点为原始均值", "实心点为校正均值"),
                      col = c(pal, "grey30", "grey30"), pch = c(rep(19, k_grp), 21, 19),
                      pt.bg = c(rep(NA, k_grp), "white", "grey30"), bty = "n", cex = 0.76)
 
@@ -238,7 +238,7 @@ run_ancova <- function(data, y, group, base, ref = NULL,
     graphics::points(xs_r, desc_df$Post_Mean, pch = 21, bg = "white", col = pal, cex = 1.25, lwd = 2)
     graphics::arrows(xs_a, adj_means_df$CI_low, xs_a, adj_means_df$CI_high, angle = 90, code = 3, length = 0.06, col = pal, lwd = 2.0)
     graphics::points(xs_a, adj_means_df$Adj_Mean, pch = 19, col = pal, cex = 1.35)
-    graphics::legend("topright", c("空心虚线: 未校正终点", "实心实线: ANCOVA 校正"),
+    graphics::legend("topright", c("空心虚线为未校正终点", "实心实线为协方差校正"),
                      pch = c(21, 19), lty = c(2, 1), pt.bg = c("white", NA),
                      col = "grey30", bty = "n", cex = 0.78)
   }, width = 10.2, height = 4.3)
@@ -247,26 +247,39 @@ run_ancova <- function(data, y, group, base, ref = NULL,
   p_base <- unadj_comp_df$P_value[1]
   p_raw  <- unadj_comp_df$P_value[2]
   p_anc  <- d1_anc[group, "Pr(>F)"]
-  notes <- sprintf("%s各组基线均值差异%s（%s）。未调整时，终点值和变化量（终点值减基线值）的组间比较结果分别为 %s 和 %s。",
-    .regression_sample(nrow(df), nrow(data)), if (p_base < .05) "显著" else "不显著", p_phrase(p_base),
-    p_phrase(p_raw), p_phrase(unadj_comp_df$P_value[3]))
+  stat_clean <- sub(" \\(df=([^)]+)\\)", "，df = \\1", unadj_comp_df$Stat)
+  notes <- sprintf("%s首先检验基线协变量 %s 的组间均衡性，各组基线均值差异%s（%s，%s）。未作协方差调整时，直接比较终点 %s 与比较差值（终点减基线）的组间检验结果分别为 %s（%s）和 %s（%s）。",
+    .regression_sample(nrow(df), nrow(data)), base,
+    if (p_base < .05) "有统计学意义，存在基线不均衡" else "无统计学意义，基线较为均衡",
+    stat_clean[1], p_phrase(p_base), y,
+    stat_clean[2], p_phrase(p_raw), stat_clean[3], p_phrase(unadj_comp_df$P_value[3]))
   if (nonparallel) {
     notes <- c(notes, conditional$note)
   } else {
-    means <- sprintf("%s %.3f（95%% CI %.3f 至 %.3f）", lvls, adj_means_df$Adj_Mean,
+    means <- sprintf("%s %.3f（95%% 置信区间 [%.3f, %.3f]）", .grp_label(lvls), adj_means_df$Adj_Mean,
                      adj_means_df$CI_low, adj_means_df$CI_high)
-    pairs <- sprintf("%s 为 %+.3f（逐项 95%% CI %.3f 至 %.3f，%s）", pair_diff_df$Contrast,
-                     pair_diff_df$Adj_Diff, pair_diff_df$CI_low, pair_diff_df$CI_high, p_phrase(pair_diff_df$Holm_P))
+    pairs <- vapply(seq_len(nrow(pair_diff_df)), function(idx) {
+      pr <- .split_pair(pair_diff_df$Contrast[idx], lvls)
+      d_val <- pair_diff_df$Adj_Diff[idx]
+      p_val <- pair_diff_df$Holm_P[idx]
+      sprintf("%s，调整均值差（%s）为 %+.3f（逐项 95%% 置信区间 [%.3f, %.3f]，%s%s），%s",
+              .cmp_phrase(pr[1], pr[2], d_val), pair_diff_df$Contrast[idx], d_val,
+              pair_diff_df$CI_low[idx], pair_diff_df$CI_high[idx],
+              if (k_grp > 2) "Holm 校正后 " else "", p_phrase(p_val),
+              if (p_val < .05) "差异有统计学意义" else "差异无统计学意义")
+    }, character(1))
+    slope_dir <- if (pa$b > 0) "增加" else if (pa$b < 0) "减少" else "基本不变"
+    slope_effect <- if (pa$b == 0) sprintf("终点 %s 的均值预计基本不变", y) else sprintf("终点 %s 的均值预计%s %.4f 个单位", y, slope_dir, abs(pa$b))
     notes <- c(notes,
-      sprintf("各组斜率为 %s。分组与基线交互 F(%d, %d) = %.3f，%s，可采用共同斜率模型。",
-              paste(sprintf("%s %.4f", lvls, slopes_df$Group_Slope[seq_len(k_grp)]), collapse = "、"),
+      sprintf("各组单独拟合的斜率依次为%s。分组与基线交互项的平行性检验结果为 F(%d, %d) = %.3f，%s，各组斜率差异不显著，可采用共同斜率模型。",
+              .space_before_label(paste(sprintf("%s %.4f", .grp_label(lvls), slopes_df$Group_Slope[seq_len(k_grp)]), collapse = "、")),
               pa$test$Df[2], pa$test$Res_Df[2], f_par, p_phrase(p_par)),
-      sprintf("同组内，基线值每增加 1 个单位，终点值的平均变化量为 %+.4f（%s）。控制基线后组间 F(%d, %d) = %.3f，%s，%s。",
-              pa$b, p_phrase(pa$p_b), k_grp - 1L, df_res, d1_anc[group, "F value"], p_phrase(p_anc),
-              if (p_anc < .05) "组间差异显著" else "组间差异不显著"),
-      sprintf("基线固定在总均值 %.3f 时，各组调整均值为 %s。", x_bar, paste(means, collapse = "，")),
+      sprintf("在共同斜率模型中，同一组内基线 %s 每增加 1 个单位，%s（共同斜率 b = %+.4f，%s）。控制基线水平后，组间偏 F 检验结果为 F(%d, %d) = %.3f，%s，%s。",
+              base, slope_effect, pa$b, p_phrase(pa$p_b), k_grp - 1L, df_res, d1_anc[group, "F value"], p_phrase(p_anc),
+              if (p_anc < .05) "各组调整后终点均值存在统计学差异" else "各组调整后终点均值差异无统计学意义"),
+      sprintf("将基线 %s 固定在全体样本的均值 %.3f 时，各组终点 %s 的调整均值（校正均值）依次为%s。", base, x_bar, y, paste(.space_before_label(means), collapse = "，")),
       .ancova_overlap(df, group, base),
-      paste0(if (k_grp > 2) "两两比较的 P 值按 Holm 法校正。" else "调整后组间差如下。",
+      paste0(if (k_grp > 2) "进一步对调整后均值作两两比较，P 值按 Holm 法校正多重检验。" else "调整基线后的两组终点均值差如下。",
              paste(pairs, collapse = "。"), "。"))
   }
   report_text <- paste(notes, collapse = "\n\n")
@@ -325,10 +338,10 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
 
   ## Build balanced long data and wide matrix Y
   if (!is.null(wide_cols)) {
-    if (length(wide_cols) < 2L) stop("wide_cols must contain at least 2 time-point columns.")
+    if (length(wide_cols) < 2L) stop("宽表重复测量至少需要选择 2 个时点列。")
     req_cols <- c(id, between, wide_cols)
     miss <- setdiff(req_cols, names(data))
-    if (length(miss) > 0) stop("Missing columns: ", paste(miss, collapse = ", "))
+    if (length(miss) > 0) stop("数据中缺少以下变量列，请核对列名，缺少项为 ", paste(miss, collapse = "、"), "。")
 
     if (anyDuplicated(data[[id]])) stop("宽表中编号重复，每个编号应只占一行。")
     if (!all(vapply(data[wide_cols], is.numeric, logical(1)))) stop("各时点测量值须为数值型。")
@@ -347,10 +360,10 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     Y <- as.matrix(dw[, t_lvls, drop = FALSE])
     grp_vec <- if (!is.null(between)) dw[[between]] else NULL
   } else {
-    if (is.null(dv) || is.null(within)) stop("In long format, specify both `dv` and `within` (or pass `wide_cols`).")
+    if (is.null(dv) || is.null(within)) stop("长表格式需同时指定结局变量与时点变量，或改用宽表时点列。")
     req_cols <- c(id, dv, within, between)
     miss <- setdiff(req_cols, names(data))
-    if (length(miss) > 0) stop("Missing columns: ", paste(miss, collapse = ", "))
+    if (length(miss) > 0) stop("数据中缺少以下变量列，请核对列名，缺少项为 ", paste(miss, collapse = "、"), "。")
 
     dl <- data[, req_cols, drop = FALSE]
     if (!is.numeric(dl[[dv]])) stop("重复测量结局须为数值型。")
@@ -461,7 +474,7 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     Mauchly_P = if (k_time == 2L) "无需检验" else fmt_p(p_mauchly),
     GG_epsilon = round(eps_gg, 4),
     HF_epsilon = round(eps_hf, 4),
-    Decision = if (k_time < 3L) "仅2个时点(天然满足球形)" else if (p_mauchly < 0.05) "违背球形假定(P<0.05，应采用GG校正)" else "未发现违背球形假定的充分证据",
+    Decision = if (k_time < 3L) "仅 2 个时点（天然满足球形假定）" else if (p_mauchly < 0.05) "违背球形假定（P < 0.05，改用 GG 校正）" else "满足球形假定（采用未校正结果）",
     stringsAsFactors = FALSE
   )
 
@@ -704,60 +717,98 @@ run_rm_anova <- function(data, id, dv = NULL, within = NULL, between = NULL,
     exam_count(n, subject)
   }
   included <- count_subjects(N_subj)
+  time_list <- paste(t_lvls, collapse = "、")
   notes <- if (length(excluded_ids)) {
     removed <- if (subject %in% c("患者", "学生", "受访者", "受试者")) {
       paste(length(excluded_ids), "人")
     } else count_subjects(length(excluded_ids))
-    sprintf("原有 %s，因记录不完整排除 %s。其余 %s 均有 %d 个时点的测量值。",
-            count_subjects(n_original), removed, included, k_time)
+    sprintf("原有 %s，因部分时点记录缺失排除 %s，最终纳入分析的 %s 均具有全部 %d 个时点（%s）的完整测量值。",
+            count_subjects(n_original), removed, included, k_time, time_list)
   } else {
-    sprintf("共 %s，均有 %d 个时点的测量值。", included, k_time)
+    sprintf("共纳入 %s，均具有全部 %d 个时点（%s）的完整测量值。", included, k_time, time_list)
   }
-  sph <- if (k_time == 2L) "两个时点仅有一个配对差值，无需球形检验或自由度校正。" else
-    sprintf("Mauchly 球形检验 W = %.4f，%s。%s", W_mauchly, p_phrase(p_mauchly),
-      if (sph_needed) sprintf("时间及其交互项采用 Greenhouse-Geisser 校正，ε = %.4f。", eps_gg) else
-        "未见明显球形性偏离，采用未校正结果。")
+  sph <- if (k_time == 2L) {
+    "由于仅有 2 个测量时点，只存在 1 组配对差值，天然满足球形假定，无需球形检验或自由度校正。"
+  } else {
+    sprintf("Mauchly 球形检验结果为 W = %.4f，%s，%s。", W_mauchly, p_phrase(p_mauchly),
+      if (sph_needed) {
+        sprintf("违背球形假定，因此对时间主效应及组别与时间交互项采用 Greenhouse-Geisser（GG）自由度校正（校正系数 ε = %.4f），该校正不作用于受试者间组别主效应", eps_gg)
+      } else {
+        "未见明显违背球形假定，各受试者内效应采用未校正自由度结果"
+      })
+  }
   effects <- .unbt(rm_aov_df$Effect)
-  within_report <- function(index, label) {
+  within_f_text <- function(index) {
     row <- rm_aov_df[index, ]
-    epsilon <- if (sph_needed) eps_gg else 1
-    sprintf("%s F(%.2f, %.2f) = %.3f，%s，偏 η² = %.4f。",
-      label, row$Df * epsilon, df_err_w * epsilon, row$F_value, p_phrase(row[[p_col]]), row$Partial_Eta2)
+    f_str <- if (sph_needed) {
+      sprintf("F(%.2f, %.2f) = %.3f", row$Df * eps_gg, df_err_w * eps_gg, row$F_value)
+    } else {
+      sprintf("F(%d, %d) = %.3f", as.integer(row$Df), as.integer(df_err_w), row$F_value)
+    }
+    list(f = f_str, p_txt = p_phrase(row[[p_col]]), p = .p_val(row[[p_col]]), eta2 = row$Partial_Eta2)
   }
   notes <- c(notes, sph)
-  time_test <- within_report(effects == within_nm, "时间主效应")
+  time_info <- within_f_text(effects == within_nm)
   paired <- simple_time_df
-  contrast <- if (is.null(between)) paired$Contrast else paste(paired$Group, paired$Time_Contrast)
   paired_label <- ifelse(paired$Paired_P_Bonf == "NA", "差值无变异，无法检验", p_phrase(paired$Paired_P_Bonf))
-  changes <- sprintf("%s 平均变化 %+.3f（%s）", contrast, paired$Mean_Diff, paired_label)
-  change_note <- paste0("组内各时点作配对 t 检验，按 Bonferroni 法校正。", paste(changes, collapse = "。"), "。")
+  contrast_col <- if (is.null(between)) paired$Contrast else paired$Time_Contrast
+  changes <- vapply(seq_len(nrow(paired)), function(idx) {
+    tp <- .split_pair(contrast_col[idx], t_lvls)
+    if (is.null(between)) {
+      sprintf("与 %s 相比，%s 平均变化 %+.3f（%s）", tp[2], tp[1], paired$Mean_Diff[idx], paired_label[idx])
+    } else {
+      sprintf("在%s内，%s 与 %s 相比平均变化 %+.3f（%s）",
+              .space_before_label(.grp_label(paired$Group[idx])), tp[1], tp[2], paired$Mean_Diff[idx], paired_label[idx])
+    }
+  }, character(1))
+  change_note <- paste0(if (is.null(between)) "各时点两两比较采用配对 t 检验，并按比较次数作 Bonferroni 多重校正。" else "各组内两两时点采用配对 t 检验，并按比较次数作 Bonferroni 多重校正。",
+                        paste(changes, collapse = "。"), "。")
   if (is.null(between)) {
-    notes <- c(notes, time_test, if (.p_val(rm_aov_df[[p_col]][effects == within_nm]) < .05)
-      "各时点均值差异显著。" else "各时点均值差异不显著。", change_note)
+    notes <- c(notes,
+      sprintf("时间主效应检验结果为 %s，%s，偏 η²（效应量）= %.4f，%s。",
+              time_info$f, time_info$p_txt, time_info$eta2,
+              if (time_info$p < .05) "不同时点的总体均值存在统计学差异" else "不同时点的总体均值差异无统计学意义"),
+      change_note)
   } else {
     group_row <- rm_aov_df[effects == between, ]
-    interaction <- grepl(":", effects)
-    significant <- .p_val(rm_aov_df[[p_col]][interaction]) < .05
-    group_test <- sprintf("组别主效应 F(%d, %d) = %.3f，%s，偏 η² = %.4f。",
-      group_row$Df, df_err_b, group_row$F_value, p_phrase(group_row$P_uncorr), group_row$Partial_Eta2)
-    notes <- c(notes, within_report(interaction, "组别与时间交互"), paste0(time_test, group_test))
+    int_info <- within_f_text(grepl(":", effects))
+    significant <- int_info$p < .05
+    p_grp <- .p_val(group_row$P_uncorr)
+    notes <- c(notes,
+      sprintf("组别与时间的交互作用检验结果为 %s，%s，偏 η²（效应量）= %.4f，%s。",
+              int_info$f, int_info$p_txt, int_info$eta2,
+              if (significant) "交互作用有统计学意义，说明各组随时间的变化趋势不同，主效应不宜孤立解读，应分层检验各组内的时间变化和各时点的组间差异" else "交互作用无统计学意义，说明各组随时间的变化趋势基本平行，可直接解释时间主效应与组别主效应"),
+      sprintf("就主效应而言，时间主效应为 %s，%s，偏 η² = %.4f，%s。组别主效应为 F(%d, %d) = %.3f，%s，偏 η² = %.4f，%s。",
+              time_info$f, time_info$p_txt, time_info$eta2,
+              if (time_info$p < .05) "总体均值随时间变化有统计学意义" else "时间主效应无统计学意义",
+              group_row$Df, df_err_b, group_row$F_value, p_phrase(group_row$P_uncorr), group_row$Partial_Eta2,
+              if (p_grp < .05) "跨时点合并后的整体均值在各组间存在统计学差异" else "跨时点合并后的整体均值在各组间差异无统计学意义"))
     if (significant) {
       a <- simple_group_df
-      details <- if (g_count == 2L) sprintf("%s 的 %s 为 %+.3f（%s）", a$Time, a$Comparison, a$Mean_Diff, p_phrase(a$Bonferroni_P)) else
-        sprintf("%s 组间 F = %.3f（%s）", a$Time, a$CrossSectional_t, p_phrase(a$Bonferroni_P))
-      notes <- c(notes, "各组随时间的变化趋势不同，分别检验各组内的时间效应和各时点的组别效应。",
-        change_note, paste0("各时点分别作组间比较，按时点数作 Bonferroni 校正。", paste(details, collapse = "。"), "。"))
-    } else {
-      notes <- c(notes, paste0("各组随时间的变化趋势无显著差异。",
-        if (.p_val(group_row$P_uncorr) < .05) "跨时点平均水平存在组间差异。" else "跨时点平均水平的组间差异未达显著。",
-        if (.p_val(rm_aov_df[[p_col]][effects == within_nm]) < .05) "总体均值随时点变化。" else "未见明确时间效应。"))
+      g_lvls <- levels(grp_vec)
+      details <- if (g_count == 2L) {
+        vapply(seq_len(nrow(a)), function(idx) {
+          sprintf("在 %s 时点，%s，均值差（%s）为 %+.3f（校正后 %s），%s",
+                  a$Time[idx], .cmp_phrase(g_lvls[1], g_lvls[2], a$Mean_Diff[idx]),
+                  a$Comparison[idx], a$Mean_Diff[idx], p_phrase(a$Bonferroni_P[idx]),
+                  if (.p_val(a$Bonferroni_P[idx]) < .05) "差异有统计学意义" else "差异无统计学意义")
+        }, character(1))
+      } else {
+        vapply(seq_len(nrow(a)), function(idx) {
+          sprintf("在 %s 时点，多组间横断面比较 F = %.3f（校正后 %s），%s",
+                  a$Time[idx], a$CrossSectional_t[idx], p_phrase(a$Bonferroni_P[idx]),
+                  if (.p_val(a$Bonferroni_P[idx]) < .05) "组间差异有统计学意义" else "组间差异无统计学意义")
+        }, character(1))
+      }
+      notes <- c(notes, change_note,
+        paste0("各时点分别作横断面组间比较，并按时点数作 Bonferroni 多重校正。", paste(details, collapse = "。"), "。"))
     }
   }
   report_text <- paste(notes, collapse = "\n\n")
 
   new_exam_res(
     module = "hw4_rm_anova",
-    title = sprintf("重复测量方差分析 (%s, %d个时点)", ifelse(is.null(between), "单组设计", paste0("混合设计: ", between)), k_time),
+    title = sprintf("重复测量方差分析（%s，%d 个时点）", ifelse(is.null(between), "单组设计", paste0("按 ", between, " 分组的混合设计")), k_time),
     call_code = .build_rm_code(data_name, id, dv, within, between, wide_cols),
     tables = list(
       descriptive_stats = desc_df,

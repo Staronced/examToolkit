@@ -82,15 +82,15 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
       !requireNamespace("lmtest", quietly = TRUE) ||
       !requireNamespace("sandwich", quietly = TRUE) ||
       !requireNamespace("MASS", quietly = TRUE)) {
-    stop("Packages car, lmtest, sandwich, and MASS are required for run_hw2().")
+    stop("运行回归诊断需要安装 car、lmtest、sandwich 和 MASS 包。")
   }
 
   if (is.null(model)) {
     if (is.null(data) || is.null(y) || is.null(x)) {
-      stop("Provide either `model` or (`data`, `y`, `x`).")
+      stop("请提供已拟合的线性回归模型，或同时指定数据框、因变量和自变量。")
     }
     vars <- unique(c(y, x))
-    if (!all(vars %in% names(data))) stop("请检查结局和自变量列名。")
+    if (!all(vars %in% names(data))) stop("请检查因变量和自变量列名，所选列须在数据中。")
     if (length(exclude_rows) && !all(exclude_rows %in% seq_len(nrow(data)))) stop("排除行号不在数据范围内。")
     df_all <- data
     df_all$.__orig_row__ <- seq_len(nrow(df_all))
@@ -254,12 +254,12 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
   }
   if (!is.null(dw_res)) {
     add_test("独立性 (Independence)", "Durbin-Watson 检验",
-             sprintf("DW = %.4f (lag1 r=%.3f)", dw_res$dw, dw_res$r), dw_res$p)
+             sprintf("DW = %.4f (一阶相关系数为 %.3f)", dw_res$dw, dw_res$r), dw_res$p)
   }
   if (!is.null(ot_res)) {
     max_nm <- names(ot_res$rstudent)[1]
     add_test("极值异常点 (Bonferroni)", "car::outlierTest 最大|t|",
-             sprintf("Row %s: t = %.3f", max_nm, ot_res$rstudent[1]),
+             sprintf("第 %s 行 t = %.3f", max_nm, ot_res$rstudent[1]),
              ot_res$bonf.p[1])
   }
   tests_df <- do.call(rbind, test_rows)
@@ -332,12 +332,12 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
   }
 
   for (pos in cand_pos) {
-    lbl <- sprintf("剔除 Row %s (ID=%s, D=%.4f)", orig_rows[pos], obs_ids[pos], cook_v[pos])
+    lbl <- sprintf("剔除第 %s 行（编号 %s，Cook 距离 %.4f）", orig_rows[pos], obs_ids[pos], cook_v[pos])
     sens_rows[[length(sens_rows) + 1L]] <- eval_drop(pos, lbl)
   }
   all_cook_pos <- which(flag_cook)
   if (length(all_cook_pos) >= 2L && length(all_cook_pos) <= 10L) {
-    lbl_all <- sprintf("同时剔除全部 %d 个超Cook阈值点", length(all_cook_pos))
+    lbl_all <- sprintf("同时剔除全部 %d 个 Cook 距离超线点", length(all_cook_pos))
     sens_rows[[length(sens_rows) + 1L]] <- eval_drop(all_cook_pos, lbl_all)
   }
   sens_df <- do.call(rbind, sens_rows)
@@ -427,7 +427,7 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
                    xlim = c(0, xlim_u), ylim = ylim_r,
                    xlab = expression("杠杆值 " * h[ii]),
                    ylab = "外学生化残差 (rstudent)",
-                   main = sprintf("强影响点诊断气泡图 (红点: Cook's D > %.4f)", cook_cut))
+                   main = sprintf("强影响点诊断气泡图（红点为 Cook 距离 > %.4f）", cook_cut))
     graphics::abline(h = c(-3, -2, 0, 2, 3), lty = c(3, 2, 1, 2, 3),
                      col = c("grey55", "grey55", "grey75", "grey55", "grey55"))
     graphics::abline(v = c(lev_cut2, lev_cut3), lty = c(2, 3), col = "grey55")
@@ -478,44 +478,75 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
   p_ncv <- get_p("NCV")
   p_dw  <- get_p("Durbin")
 
-  test_note <- function(name, p, signal, quiet, missing = "未能计算") {
-    if (!is.finite(p)) return(paste0(name, missing, "。"))
-    paste0(name, "（", p_phrase(p), "）", if (p < .05) signal else quiet, "。")
-  }
   p_bp <- get_p("Breusch")
   p_out <- get_p("outlierTest")
-  variance <- if (!is.finite(p_ncv) && !is.finite(p_bp)) {
-    "方差检验无法计算。"
+  rst_note <- if (!is.finite(p_rst)) {
+    if (new_rank < fit$rank + 2L) {
+      "在回归假定检验方面，模型设定检验（Ramsey RESET）因拟合值的二次与三次项未能提供两个独立方向而未作检验。"
+    } else {
+      "在回归假定检验方面，模型设定检验（Ramsey RESET）未能计算。"
+    }
   } else {
-    tests <- c(if (is.finite(p_ncv)) paste("NCV", p_phrase(p_ncv)), if (is.finite(p_bp)) paste("BP", p_phrase(p_bp)))
-    signal <- c(p_ncv, p_bp) < .05
-    decision <- if (isTRUE(xor(signal[1], signal[2]))) "两项异方差检验的结论不一致。" else if (any(signal, na.rm = TRUE)) {
-      "残差存在异方差。"
-    } else "未见明显异方差。"
-    paste0(paste(tests, collapse = "，"), "。", decision)
+    sprintf("在回归假定检验方面，模型设定检验（Ramsey RESET，F = %.3f，%s）%s。",
+            as.numeric(rst_res$statistic), p_phrase(p_rst),
+            if (p_rst < .05) "提示模型可能遗漏非线性项或交互项" else "未见明显的非线性或模型设定偏差")
   }
-  assump_str <- paste(c(
-    test_note("RESET", p_rst, "提示模型可能遗漏非线性项或交互项", "未见明显的模型设定偏差",
-              if (new_rank < fit$rank + 2L) " 的二、三次项没有提供两个独立的新方向，未作检验" else "未能计算"),
-    test_note("Shapiro-Wilk", p_sw, "提示残差偏离正态", "未见残差明显偏离正态分布",
-              if (n > 5000L) " 检验因样本量超过 5000 而省略，可结合 Q-Q 图判断" else "未能计算"),
-    variance,
-    test_note("Durbin-Watson", p_dw, "提示相邻残差可能有关联", "未见明显的一阶自相关"),
-    "自相关检验以观测按时间或采集次序排列为前提。"
-  ), collapse = "")
+  sw_note <- if (!is.finite(p_sw)) {
+    if (n > 5000L) {
+      "残差正态性检验（Shapiro-Wilk）因样本量超过 5000 而省略，请结合正态 Q-Q 图判断。"
+    } else {
+      "残差正态性检验（Shapiro-Wilk）未能计算。"
+    }
+  } else {
+    sprintf("残差正态性检验（Shapiro-Wilk，W = %.4f，%s）%s。",
+            as.numeric(sw_res$statistic), p_phrase(p_sw),
+            if (p_sw < .05) "提示残差偏离正态分布" else "未见残差明显偏离正态分布")
+  }
+  variance <- if (!is.finite(p_ncv) && !is.finite(p_bp)) {
+    "残差方差齐性检验未能计算。"
+  } else {
+    tests <- c(
+      if (is.finite(p_ncv)) sprintf("方差非恒定检验（NCV，卡方 = %.3f，%s）", ncv_res$ChiSquare, p_phrase(p_ncv)),
+      if (is.finite(p_bp)) sprintf("Breusch-Pagan 检验（BP = %.3f，%s）", as.numeric(bp_res$statistic), p_phrase(p_bp))
+    )
+    signal <- c(p_ncv, p_bp) < .05
+    decision <- if (isTRUE(xor(signal[1], signal[2]))) {
+      "两项异方差检验的结论不一致，需结合残差图综合判断。"
+    } else if (any(signal, na.rm = TRUE)) {
+      "提示残差存在异方差。"
+    } else {
+      "未发现明显异方差。"
+    }
+    paste0(paste(tests, collapse = "和 "), "，", decision)
+  }
+  dw_note <- if (!is.finite(p_dw)) {
+    "残差独立性检验（Durbin-Watson）未能计算。"
+  } else {
+    sprintf("残差独立性检验（Durbin-Watson，DW = %.4f，一阶自相关系数 r = %.3f，%s）%s，需注意该检验仅在观测按时间或采集顺序排列时具有实际意义。",
+            dw_res$dw, dw_res$r, p_phrase(p_dw),
+            if (p_dw < .05) "提示相邻残差可能存在自相关" else "未见明显的一阶自相关")
+  }
+  assump_str <- paste0(rst_note, sw_note, variance, dw_note)
 
   n_cook <- sum(flag_cook)
   top <- top_influential[1, ]
   top_note <- if (is.finite(top$Cooks_D)) {
     id_note <- if (!is.null(id_col)) sprintf("（编号 %s）", top$Obs_ID) else ""
-    sprintf("第 %s 行%s的 Cook 距离最大，为 %.5f，%s。", top$Row_Idx, id_note, top$Cooks_D,
-            if (n_cook) "超过筛查线" else "未超线")
-  } else "没有可计算 Cook 距离的观测。"
-  flags <- sprintf("共 %d 个观测点。外学生化残差绝对值超过 2 的有 %d 个，超过 3 的有 %d 个。杠杆值高于 %.4f 的有 %d 个，Cook 距离高于 %.4f 的有 %d 个，DFFITS 绝对值高于 %.4f 的有 %d 个。",
+    sprintf("其中第 %s 行%s的 Cook 距离最大，为 %.5f，%s。", top$Row_Idx, id_note, top$Cooks_D,
+            if (n_cook) "已超过筛查线，属于重点核查对象" else "未超线，未见明显强影响点")
+  } else "本次没有可计算 Cook 距离的观测点。"
+  flags <- sprintf("在异常值与强影响点诊断中，共纳入 %d 个观测点。用于识别因变量离群点的外学生化残差中，绝对值超过 2 的有 %d 个，超过 3 的强异常点有 %d 个。反映自变量取值极端程度的杠杆值高于提示线 %.4f（即 2(p+1)/n）的有 %d 个，综合衡量删点对系数影响的 Cook 距离高于筛查线 %.4f（即 4/(n-p-1)）的有 %d 个，衡量对拟合值影响的 DFFITS 绝对值高于 %.4f 的有 %d 个。",
                    n, sum(flag_out), sum(flag_out3), lev_cut2, sum(flag_lev), cook_cut, n_cook, dff_cut, sum(flag_dff))
+  out_note <- if (!is.finite(p_out)) {
+    "经 Bonferroni 多重校正的极值异常点检验未能计算。"
+  } else {
+    sprintf("经 Bonferroni 多重校正的极值异常点检验（最大 |t| = %.3f，%s）%s。",
+            abs(ot_res$rstudent[1]), p_phrase(p_out),
+            if (p_out < .05) "仍提示存在显著离群点" else "未检出明确的极值异常点")
+  }
   infl_str <- paste0(flags, top_note,
-    if (any(unit_hat)) "存在杠杆值为 1 的观测，该点删点统计量不可估。",
-    test_note("Bonferroni 校正后的极值检验", p_out, "仍有异常点提示", "未见明确异常值"))
+    if (any(unit_hat)) "此外，数据中存在杠杆值为 1 的观测点，该点对应的删点诊断统计量无法估计。",
+    out_note)
 
   sensitivity <- if (!is.null(detail)) {
     reversed <- unique(detail$变量[which(detail$方向改变)])
@@ -523,45 +554,51 @@ run_hw2 <- function(data = NULL, y = NULL, x = NULL, model = NULL,
     contrast <- abs(detail$删后系数 - detail$原系数)
     i <- which.max(contrast / sm$coefficients[detail$变量, 2])
     row <- detail[i, ]
-    paste0("按原模型标准误衡量，系数变化最大的一次为", row$情景, "。", row$变量,
-           sprintf(" 从 %.5g 变为 %.5g，删后 95%% 置信区间为 [%.5g, %.5g]。", row$原系数, row$删后系数, row$删后下限, row$删后上限),
-           if (length(reversed)) paste0("删点后方向改变的项有 ", paste(reversed, collapse = "、"), "。") else "各斜率均未反号。",
-           if (length(changed)) paste0("P 值跨过 0.05 的项有 ", paste(changed, collapse = "、"), "。") else "删点前后的显著性判断一致。")
+    paste0("分别逐一和同时删去强影响点，重新拟合模型。以原模型的标准误为单位，系数变化最大的是", row$情景, "，变量 ", row$变量,
+           sprintf(" 的系数由 %s 变为 %s（删后 95%% 置信区间为 [%s, %s]）。",
+                   .fmt_num(row$原系数), .fmt_num(row$删后系数), .fmt_num(row$删后下限), .fmt_num(row$删后上限)),
+           if (length(reversed)) paste0("删点复算后，", paste(reversed, collapse = "、"), " 的回归系数方向改变（正负号反转）。") else "删点复算后，各自变量斜率方向均未反号。",
+           if (length(changed)) paste0("变量 ", paste(changed, collapse = "、"), " 的 P 值跨过 0.05 界值，显著性判断发生改变。") else "删点前后各自变量的显著性判断保持一致。",
+           "是否保留这些观测，还要核对原始记录。")
   }
-  if (length(skipped)) sensitivity <- paste0(sensitivity, "以下情景无法按同一组系数复算，需核查水平缺失或秩不足。", paste(skipped, collapse = "，"), "。")
+  if (length(skipped)) {
+    sensitivity <- paste0(sensitivity, "以下情景在删点后因分类水平缺失或设计矩阵秩不足，无法按原系数结构复算，分别为 ",
+                          paste(skipped, collapse = "、"), "。")
+  }
 
   vif_str <- if (is.null(vif_df)) {
-    if (length(x) == 1L) "单因素模型无需检验多重共线性。" else "方差膨胀因子无法计算，应检查设计矩阵。"
+    if (length(x) == 1L) "模型仅含 1 个自变量，不存在多重共线性问题，无需计算方差膨胀因子（VIF）。" else "方差膨胀因子（VIF）无法计算，请核查设计矩阵是否存在完全共线。"
   } else {
     i <- which.max(vif_df$Adj_GVIF_Sq)
     mx <- vif_df$Adj_GVIF_Sq[i]
-    label <- if (any(vif_df$Df > 1L)) "按自由度校正的等效 VIF" else "方差膨胀因子 VIF"
-    status <- if (mx >= 10) "达到 10 的警戒线，个别系数可能难以分别估计。" else if (mx >= 5) "达到 5，提示共线性。" else "低于参考值 5。"
-    paste0(label, sprintf(" 最大为 %.3f（%s），", mx, vif_df$Variable[i]), status,
-           if (is.finite(cond_num)) sprintf("标准化数值自变量矩阵的条件数为 %.2f。", cond_num))
+    label <- if (any(vif_df$Df > 1L)) "按自由度折算的等效方差膨胀因子（等效 VIF）" else "方差膨胀因子（VIF）"
+    status <- if (mx >= 10) "已达到或超过 10 的严重共线性警戒线，个别偏回归系数可能难以稳定估计。" else if (mx >= 5) "已达到 5，提示存在中度多重共线性。" else "低于 5，未见明显多重共线性。"
+    paste0("多重共线性诊断显示，", label, sprintf("最大的是 %s（%.3f），", vif_df$Variable[i], mx), status,
+           if (is.finite(cond_num)) sprintf("标准化数值自变量相关矩阵的条件数为 %.2f。", cond_num))
   }
   if (!is.null(ridge_obj)) {
-    ridge <- sprintf("标准化后按步长 %g 在 %g 至 %g 内搜索岭参数 λ。广义交叉验证（GCV）最小时 λ = %g，HKB 和 L-W 估计分别为 %.3f 和 %.3f。",
-                     ridge_obj$step, ridge_obj$grid[1], ridge_obj$grid[2], ridge_obj$best_lam, ridge_obj$rg$kHKB, ridge_obj$rg$kLW)
-    if (ridge_obj$at_upper) ridge <- paste0(ridge, "最小值落在网格上界，需扩大搜索范围后再确定 λ。")
-    if (ridge_obj$at_zero) ridge <- paste0(ridge, "当前网格中加入正惩罚没有降低 GCV。")
+    ridge <- sprintf("为缓解共线性，对变量标准化后在 %g 至 %g 范围内按步长 %g 搜索岭回归惩罚参数 λ，广义交叉验证准则（GCV）最小时 λ = %g，作为参考的 HKB 与 L-W 经验估计值分别为 %.3f 和 %.3f。",
+                     ridge_obj$grid[1], ridge_obj$grid[2], ridge_obj$step, ridge_obj$best_lam, ridge_obj$rg$kHKB, ridge_obj$rg$kLW)
+    if (ridge_obj$at_upper) ridge <- paste0(ridge, "由于最小值落在当前网格上界，需扩大搜索范围后再最终确定 λ。")
+    if (ridge_obj$at_zero) ridge <- paste0(ridge, "当前网格中加入正惩罚并未降低 GCV。")
     vif_str <- paste0(vif_str, ridge)
   } else if (length(num_preds) >= 2L && length(num_preds) < length(x)) {
-    vif_str <- paste0(vif_str, "模型含分类因素，省略纯数值岭回归。")
+    vif_str <- paste0(vif_str, "由于模型包含分类因素，本次省略纯数值自变量的岭回归。")
   }
 
   remedy_str <- if (is.null(hc_tbl)) {
-    paste0(robust_type, " 稳健标准误无法可靠计算，表中仅列普通最小二乘结果。")
+    sprintf("受高杠杆点或数值条件限制，异方差稳健标准误（%s）无法可靠计算，结果表中仅列普通最小二乘（OLS）结果。", robust_type)
   } else {
     slopes <- which(hc_tbl$Term != "(Intercept)")
     ratios <- sqrt(diag(vc_hc))[slopes] / sm$coefficients[slopes, 2]
     j <- slopes[which.max(abs(log(ratios)))]
     hc_p <- 2 * stats::pt(-abs(stats::coef(fit) / sqrt(diag(vc_hc))), df_res)
     flips <- slopes[which((hc_p[slopes] < .05) != (sm$coefficients[slopes, 4] < .05))]
-    paste0(sprintf("%s 只调整标准误，系数估计保持不变。变化最大的是 %s，标准误从 %.5g 变为 %.5g，修正后 95%% 置信区间为 [%.4f, %.4f]。",
-                   robust_type, hc_tbl$Term[j], sm$coefficients[j, 2], sqrt(vc_hc[j, j]), hc_tbl$CI_low[j], hc_tbl$CI_high[j]),
-           if (length(flips)) paste0("修正后 P 值跨过 0.05 的项有 ", paste(hc_tbl$Term[flips], collapse = "、"), "。") else "各斜率的 P 值均未跨过 0.05。",
-           if (!is.null(wls_tbl)) "另按拟合绝对残差的平方倒数加权，作为探索性对照。")
+    paste0(sprintf("针对可能存在的异方差，采用 %s 异方差稳健标准误进行修正。该方法保持原回归系数点估计不变，仅重新估计标准误与置信区间，其中 %s 的标准误变化最明显，由普通最小二乘的 %s 变为 %s（修正后 95%% 置信区间为 [%.4f, %.4f]，%s）。",
+                   robust_type, hc_tbl$Term[j], .fmt_num(sm$coefficients[j, 2]), .fmt_num(sqrt(vc_hc[j, j])),
+                   hc_tbl$CI_low[j], hc_tbl$CI_high[j], p_phrase(hc_p[j])),
+           if (length(flips)) paste0("稳健修正后，", paste(hc_tbl$Term[flips], collapse = "、"), " 的 P 值跨过 0.05，显著性判断发生改变。") else "稳健修正后，各斜率的 P 值均未跨过 0.05 界值。",
+           if (!is.null(wls_tbl)) "表中另附按拟合绝对残差平方倒数赋权的加权最小二乘（WLS）结果，供对比参考。")
   }
   report_text <- paste(c(assump_str, infl_str, sensitivity, vif_str, remedy_str), collapse = "\n\n")
 

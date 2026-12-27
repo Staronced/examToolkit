@@ -12,7 +12,7 @@ fa_pa_fit <- function(R, smc, k, tol, max_iter) {
     diag(reduced) <- h2
     eig <- eigen(reduced, symmetric = TRUE)
     if (eig$values[k] <= 0) {
-      stop(sprintf("第 %d 次迭代时，第 %d 个约化特征值为 %.4g，无法提取实数载荷。请减少因子数或改用其他提取法。",
+      stop(sprintf("第 %d 次迭代时，第 %d 个约化特征值为 %.4g（非正值），无法提取实数载荷。请减少公因子个数或改用其他提取方法。",
                    i, k, eig$values[k]))
     }
     L <- sweep(eig$vectors[, seq_len(k), drop = FALSE], 2, sqrt(eig$values[seq_len(k)]), "*")
@@ -30,7 +30,7 @@ fa_pa_fit <- function(R, smc, k, tol, max_iter) {
 fa_ml_fit <- function(d, k, lower) {
   p <- ncol(d$R)
   dof <- ((p - k)^2 - p - k) / 2
-  if (p < 3 || dof < 0) stop(sprintf("%d 项指标无法用极大似然法估计 %d 个因子。请减少因子个数。", p, k))
+  if (p < 3 || dof < 0) stop(sprintf("%d 项指标不足以用极大似然法估计 %d 个公因子（模型自由度为负），请减少因子个数。", p, k))
   fit <- stats::factanal(covmat = d$R, n.obs = d$n, factors = k, rotation = "none", control = list(lower = lower))
   testable <- dof > 0 && isTRUE(d$n - 1 > (2 * p + 5 + 4 * k) / 6)
   test <- data.frame(因子数 = k, 自由度 = dof, 卡方 = if (testable) unname(fit$STATISTIC) else NA_real_,
@@ -43,14 +43,14 @@ fa_ml_fit <- function(d, k, lower) {
 fa_extract <- function(method, d, smc, k, axes, tol, max_iter, lower) {
   R <- d$R
   if (method == "pc") return(list(L = axes$C[, seq_len(k), drop = FALSE], converged = TRUE))
-  if (is.null(smc)) stop("相关阵不可逆，请先检查重复指标或减少变量。")
+  if (is.null(smc)) stop("相关阵不可逆，无法用该方法提取公因子，请先检查完全共线或重复的指标，或减少变量。")
   if (method == "pa") return(fa_pa_fit(R, smc, k, tol, max_iter))
   if (method == "ml") return(fa_ml_fit(d, k, lower))
   if (method == "minres") {
     fit <- psych::fa(R, nfactors = k, n.obs = d$n, rotate = "none", fm = "minres", scores = "none")
     return(list(L = unclass(fit$loadings), converged = TRUE))
   }
-  stop("提取方法应选 pc、pa、ml 或 minres。")
+  stop("提取方法应选择 pc、pa、ml 或 minres。")
 }
 
 fa_fit_row <- function(fit, R, method) {
@@ -81,9 +81,9 @@ fa_comparisons <- function(fits, d, k, axes, smc, lower, alpha) {
     tables$特征值对照 <- data.frame(序号 = seq_along(last), 原相关阵 = axes$values,
                                  初始约化阵 = eigen(first, symmetric = TRUE, only.values = TRUE)$values,
                                  末次约化阵 = last, 差值 = axes$values - last)
-    note <- if (pa$converged) "收敛" else "未收敛"
-    if (any(rowSums(pa$L^2) >= 1)) note <- paste0(note, "，存在 Heywood 异常解")
-    text <- sprintf("主因子法以复相关系数平方为初始共同度，迭代 %d 次后%s。用共同度替代相关阵对角线上的 1，扣除特殊方差后，前 %d 个特征值之和从 %.3f 变为 %.3f。",
+    note <- if (pa$converged) "收敛" else "尚未收敛"
+    if (any(rowSums(pa$L^2) >= 1)) note <- paste0(note, "，且出现共同度达到或超过 1 的 Heywood 异常解")
+    text <- sprintf("主因子法以各指标对其余指标的复相关系数平方（SMC）作为初始共同度，经 %d 次迭代后%s。用共同度替换相关阵对角线上的 1 以扣除特殊方差后，前 %d 个特征值之和由 %.3f 变为 %.3f。",
                     nrow(pa$trace), note, k, sum(axes$values[seq_len(k)]), sum(last[seq_len(k)]))
   }
   ml <- fits$ml
@@ -99,16 +99,20 @@ fa_comparisons <- function(fits, d, k, axes, smc, lower, alpha) {
     all_tests <- do.call(rbind, tests)
     tables$极大似然拟合检验 <- all_tests[order(all_tests$因子数), ]
     if (is.na(test$P值)) {
-      ml_brief <- if (test$自由度 == 0) sprintf("%d 因子模型的自由度为 0，无法检验拟合优度。", k) else
-        "样本量未知或不足，未做似然比检验。"
+      ml_brief <- if (test$自由度 == 0) sprintf("%d 因子模型的自由度为 0（恰好饱和），无法进行拟合优度检验。", k) else
+        "样本量未知或不足，未进行极大似然拟合检验。"
     } else {
-      decision <- if (test$P值 < alpha) sprintf("拒绝“%d 个因子足以解释总体相关结构”的假设", k) else
-        sprintf("未拒绝“%d 个因子足以解释总体相关结构”的假设", k)
+      decision <- if (test$P值 < alpha) sprintf("拒绝“%d 个因子足以解释总体相关结构”的原假设", k) else
+        sprintf("未拒绝“%d 个因子足以解释总体相关结构”的原假设", k)
       level <- if (alpha == .05) "" else sprintf("（α = %g）", alpha)
       ml_brief <- sprintf("极大似然法拟合检验 χ²(%d) = %.2f，%s%s，%s。", test$自由度, test$卡方, p_phrase(test$P值), level, decision)
-      if (test$特殊方差触及下界) ml_brief <- paste0(ml_brief, "特殊方差触及下界，卡方近似可能失准。")
+      if (test$特殊方差触及下界) ml_brief <- paste0(ml_brief, "有指标的特殊方差触及设定下界，卡方近似可能不够准确。")
     }
-    text <- c(text, if (is.na(test$P值)) ml_brief else paste0("在多元正态假设下，", ml_brief))
+    ml_detail <- if (is.na(test$P值)) ml_brief else {
+      paste0("在多元正态假设下，", ml_brief,
+             if (test$P值 < alpha) "大样本下该检验较为敏感，确定因子个数时还应结合残差相关阵与专业可解释性。" else "")
+    }
+    text <- c(text, ml_detail)
 
   }
   list(tables = tables, text = text, ml_brief = ml_brief)
@@ -120,9 +124,9 @@ fa_rotate <- function(L, rotation, normalize, flip) {
   T <- diag(k)
   if (rotation != "none") {
     if (any(rowSums(L^2) < 1e-16) && (normalize || rotation == "promax"))
-      stop("存在共同度为零的变量，请关闭 Kaiser 标准化或选择不旋转。")
+      stop("存在共同度为 0 的指标，无法执行当前旋转，请关闭 Kaiser 标准化或选择不旋转。")
     fit <- switch(rotation, varimax = stats::varimax(L, normalize = normalize),
-                  promax = stats::promax(L), stop("旋转方式应选 none、varimax 或 promax。"))
+                  promax = stats::promax(L), stop("旋转方式应选择 none、varimax 或 promax。"))
     T <- fit$rotmat
   }
   # 对斜交解，模式系数乘因子相关阵才是结构载荷。
@@ -133,7 +137,7 @@ fa_rotate <- function(L, rotation, normalize, flip) {
   pattern <- pattern[, order_cols, drop = FALSE]
   negative <- apply(pattern, 2, function(v) v[which.max(abs(v))]) < 0
   if (length(flip)) {
-    if (!all(flip %in% seq_len(k))) stop("翻转的因子编号超出所选个数。")
+    if (!all(flip %in% seq_len(k))) stop("需要翻转的因子编号超出了所选公因子个数，请检查输入。")
     negative[flip] <- !negative[flip]
   }
   T[, negative] <- -T[, negative, drop = FALSE]
@@ -147,7 +151,7 @@ fa_rotate <- function(L, rotation, normalize, flip) {
 
 fa_loadings_text <- function(rot, labels, cutoff, factor_names, h2_limit, rotation) {
   L <- rot$pattern
-  if (length(factor_names) && length(factor_names) != ncol(L)) stop("请逐个填写因子名称，或将命名栏留空。")
+  if (length(factor_names) && length(factor_names) != ncol(L)) stop("因子名称的个数须与公因子个数一致，或将命名栏留空。")
   if (!length(factor_names)) factor_names <- rep("", ncol(L))
   count <- rowSums(abs(L) >= cutoff)
   principal <- max.col(abs(L), ties.method = "first")
@@ -156,17 +160,18 @@ fa_loadings_text <- function(rot, labels, cutoff, factor_names, h2_limit, rotati
     qualified <- which(abs(L[, j]) >= cutoff)
     sorted <- qualified[order(abs(L[qualified, j]), decreasing = TRUE)]
     name <- paste0(colnames(L)[j], if (nzchar(factor_names[j])) paste0("（", factor_names[j], "）"))
+    name_sp <- if (grepl("[A-Za-z0-9]$", name)) " " else ""
     if (!length(sorted)) {
-      brief[j] <- sprintf("%s 无绝对载荷达到 %g 的指标", name, cutoff)
+      brief[j] <- sprintf("%s%s上没有载荷绝对值达到 %g 的指标", name, name_sp, cutoff)
       text[j] <- paste0(brief[j], "，单独命名的依据较弱。")
       next
     }
     terms <- sprintf("%s %+.3f", labels[sorted], L[sorted, j])
-    strength <- if (sum(principal[qualified] == j) < 2) "以该因子为主的指标不足两项。" else
-      if (any(L[sorted, j] < 0) && any(L[sorted, j] > 0)) "正负载荷反映两组指标的相反变化。" else ""
-    text[j] <- sprintf("%s 的主要载荷为 %s。%s", name, dr_names(terms), strength)
+    strength <- if (sum(principal[qualified] == j) < 2) "以该因子为主要归属的指标不足两项，单独成因子的依据偏弱。" else
+      if (any(L[sorted, j] < 0) && any(L[sorted, j] > 0)) "正负载荷并存，反映两组指标的变化方向相反。" else ""
+    text[j] <- sprintf("%s%s的主要载荷依次为 %s。%s", name, name_sp, dr_names(terms), strength)
     main <- head(sorted, if (ncol(L) <= 3) 2L else 1L)
-    brief[j] <- paste0(name, " 的主要载荷为 ", paste(sprintf("%s %+.2f", labels[main], L[main, j]), collapse = "、"))
+    brief[j] <- paste0(name, name_sp, "的主要载荷为 ", paste(sprintf("%s %+.2f", labels[main], L[main, j]), collapse = "、"))
   }
   low <- labels[rot$h2 < h2_limit]
   cross <- labels[count > 1]
@@ -174,18 +179,24 @@ fa_loadings_text <- function(rot, labels, cutoff, factor_names, h2_limit, rotati
   crossing <- if (length(cross)) paste0(dr_names(cross), "存在交叉载荷。") else
     if (ncol(L) > 1) "各指标均无交叉载荷。" else ""
   common <- if (length(low)) sprintf("%s的共同度低于 %g。", dr_names(low), h2_limit) else
-    sprintf("各项共同度均不低于 %g。", h2_limit)
-  detail <- paste0(crossing, if (length(weak)) paste0(dr_names(weak), "在各因子上的载荷绝对值均小于 ", cutoff, "。"), common)
+    sprintf("各指标的共同度均不低于 %g。", h2_limit)
+  detail <- paste0(crossing, if (length(weak)) paste0(dr_names(weak), "在各公因子上的载荷绝对值均低于 ", cutoff, "。"), common)
   if (rotation == "promax") {
     peak <- max(abs(rot$phi[upper.tri(rot$phi)]))
-    detail <- paste0(detail, sprintf("因子间最大绝对相关为 %.3f。", peak))
+    detail <- paste0(detail, sprintf("斜交旋转后，各公因子间相关系数的最大绝对值为 %.3f。", peak))
   }
   tab <- data.frame(变量 = rownames(L), 主要因子 = ifelse(count == 0, "未达阈值", colnames(L)[principal]),
                     主系数 = L[cbind(seq_len(nrow(L)), principal)], 达标载荷数 = count,
                     共同度 = rot$h2, 特殊方差 = 1 - rot$h2, row.names = NULL)
-  if (length(cross) > 3L) crossing <- sprintf("共有 %d 项存在交叉载荷。", length(cross))
-  if (length(low) > 3L) common <- sprintf("共有 %d 项的共同度低于 %g。", length(low), h2_limit)
-  list(table = tab, text = c(text, detail), brief = paste0(paste(brief, collapse = "，"), "。"),
+  if (length(cross)) {
+    indicators <- if (length(cross) > 3L) sprintf("%d 项指标", length(cross)) else dr_names(cross)
+    crossing <- sprintf("%s 在多个因子上的载荷绝对值均达到 %g，存在交叉载荷。", indicators, cutoff)
+  }
+  if (length(low)) {
+    indicators <- if (length(low) > 3L) sprintf("%d 项指标", length(low)) else dr_names(low)
+    common <- sprintf("%s 的共同度低于 %g。", indicators, h2_limit)
+  }
+  list(table = tab, text = c(text, detail), brief = paste0(paste(brief, collapse = "。"), "。"),
        structure = paste0(crossing, common))
 }
 
@@ -193,18 +204,19 @@ fa_scores <- function(d, rot, method, ss, valid, rotation) {
   if (!valid) return(list())
   L <- rot$pattern
   if (method == "regression") {
-    if (rcond(d$R) < 1e-12) return(list(text = "相关阵接近奇异，未用其逆矩阵估计回归法得分。"))
+    if (rcond(d$R) < 1e-12) return(list(text = "相关阵接近奇异，无法稳定求逆，因此未用回归法估计因子得分。"))
     weights <- solve(d$R, rot$structure)
     label <- "回归法（Thomson）"
   } else if (method == "bartlett") {
-    if (any(1 - rot$h2 < 1e-10)) return(list(text = "特殊方差接近零，Bartlett 得分权重不稳定，略去得分。"))
+    if (any(1 - rot$h2 < 1e-10)) return(list(text = "有指标的特殊方差接近 0，Bartlett 得分权重不稳定，因此略去因子得分。"))
     precision_L <- L / (1 - rot$h2)
     weights <- precision_L %*% solve(crossprod(L, precision_L))
     label <- "Bartlett 加权最小二乘法"
-  } else stop("得分方法应选 regression 或 bartlett。")
+  } else stop("因子得分估计方法应选择 regression 或 bartlett。")
   rhs <- dr_equations(weights, paste0("标准化(", rownames(L), ")"))
   tables <- list(得分系数 = dr_table(weights), 得分方程 = data.frame(因子 = names(rhs), 线性组合 = rhs))
-  text <- sprintf("采用%s估计因子得分，得分系数对应标准化后的指标。", label)
+  label_pad <- if (grepl("^[A-Za-z]", label)) paste0(" ", label) else label
+  text <- sprintf("采用%s估计因子得分，得分系数对应标准化后的各项指标。", label_pad)
   if (!is.null(d$x)) {
     scores <- scale(d$x) %*% weights
     tables$个体得分 <- data.frame(d$keys, scores)
@@ -212,8 +224,8 @@ fa_scores <- function(d, rot, method, ss, valid, rotation) {
       score <- drop(scores %*% (ss / sum(ss)))
       tables$个体得分$加权得分 <- score
       tables$个体得分$加权排名 <- rank(-score)
-      if (ncol(L) > 1) text <- paste0(text, "将各因子的方差贡献率归一化，作为综合得分的权重。")
-    } else text <- paste0(text, "斜交因子的解释部分有重叠，保留分维度得分。")
+      if (ncol(L) > 1) text <- paste0(text, "将各公因子的方差贡献率归一化作为权重，计算每个对象的综合得分。")
+    } else text <- paste0(text, "斜交公因子彼此相关，各自解释的方差存在重叠，不宜直接加权合成总分，因此仅保留分维度得分。")
   }
   list(tables = tables, text = text, weights = weights)
 }
@@ -223,8 +235,8 @@ fa_parallel_check <- function(d, reps, seed) {
   if (isTRUE(reps == 0)) return(list())
   dr_number(reps, "平行分析次数", 10, 1000, TRUE)
   dr_number(seed, "随机种子", 0, .Machine$integer.max, TRUE)
-  if (ncol(d$R) < 3) return(list(text = "平行分析仅在至少三项指标时运行。"))
-  if (is.na(d$n) || d$n <= ncol(d$R)) return(list(text = "平行分析需已知且大于变量数的样本量，本次略去。"))
+  if (ncol(d$R) < 3) return(list(text = "平行分析至少需要 3 项指标，本次略去。"))
+  if (is.na(d$n) || d$n <= ncol(d$R)) return(list(text = "平行分析需要已知且大于指标个数的样本量，本次略去。"))
   old <- options(mc.cores = 1L)
   rng <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
   on.exit({
@@ -254,10 +266,15 @@ fa_parallel_check <- function(d, reps, seed) {
     legend("topright", c("实测", "随机第 95 百分位"), col = cols, lty = 1:2, pch = c(16, 1), bty = "n")
   })
   tables <- list(平行分析 = tab)
-  note <- sprintf("平行分析模拟 %d 份同样本量的独立正态数据（种子 %d）。从第一项起有 %d 个实测约化特征值连续超过随机第 95 百分位。", reps, seed, n_keep)
+  suggestion <- if (n_keep > 0L) {
+    sprintf("从第 1 个因子起，有 %d 个实测约化特征值连续超过随机数据的第 95 百分位数，支持提取 %d 个公因子。", n_keep, n_keep)
+  } else {
+    "实测约化特征值均未超过随机数据的第 95 百分位数，提示共同因子结构较弱。"
+  }
+  note <- sprintf("平行分析模拟了 %d 份同样本量的独立正态随机数据（随机种子 %d）。%s", reps, seed, suggestion)
   if (length(warnings)) {
     tables$平行分析警告 <- data.frame(提示 = unique(warnings))
-    note <- paste0(note, "部分模拟出现估计警告，见平行分析警告表。")
+    note <- paste0(note, "部分随机模拟出现估计警告，详情见平行分析警告表。")
   }
   list(tables = tables, plots = list(平行分析 = draw), text = note)
 }
@@ -302,10 +319,10 @@ run_fa <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   sel <- dr_selection(axes$values, rule, k, target, TRUE, "公因子")
   k <- sel$k
   p <- length(vars)
-  if (k >= p) stop("因子数需小于变量数，请减少指定个数或调低累计贡献率目标。")
+  if (k >= p) stop("公因子个数必须小于指标个数，请减少指定个数或调低累计贡献率目标。")
   if (k == 1) rotation <- "none"
-  if (!method %in% names(fa_method_names)) stop("请检查提取方法。")
-  if (p < 3 && method != "pc") stop("两个指标无法单独识别共同因子模型，请选主成分法或补充指标。")
+  if (!method %in% names(fa_method_names)) stop("未知的提取方法，请重新选择。")
+  if (p < 3 && method != "pc") stop("仅有 2 项指标时无法识别常规共同因子模型，请改选主成分法或补充更多指标。")
 
   methods <- if (compare) unique(c(method, "pc", "pa", "ml")) else method
   fits <- list()
@@ -365,25 +382,25 @@ run_fa <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
 
   rotation_text <- switch(rotation, none = "不旋转", varimax = "作方差最大正交旋转", promax = "作 Promax 斜交旋转")
   extraction <- sprintf("用%s提取 %d 个公因子，%s", fa_method_names[[method]], k, rotation_text)
-  status <- c(if (length(anomaly)) paste0(dr_names(anomaly), "的共同度达到或超过 1，出现 Heywood 现象"),
-              if (!identifiable) "模型自由度为负，参数无法唯一估计",
+  status <- c(if (length(anomaly)) paste0(dr_names(anomaly), "的共同度达到或超过 1，出现 Heywood 异常解（特殊方差为零或负数）"),
+              if (!identifiable) "模型自由度为负，参数无法唯一识别",
               if (!chosen$converged) sprintf("经 %d 次迭代仍未收敛", nrow(chosen$trace)))
   if (valid) {
-    main <- sprintf("%s，共解释总方差的 %.2f%%。非对角残差相关的最大绝对值为 %.3f。", extraction, explained, max(abs(residual)))
+    main <- sprintf("%s，累计解释总方差的 %.2f%%。再生相关阵与原相关阵非对角残差的最大绝对值为 %.3f。", extraction, explained, max(abs(residual)))
   } else {
-    main <- paste0(extraction, "。", paste(status, collapse = "，"), "，不作因子命名和评分。")
+    main <- paste0(extraction, "。但", paste(status, collapse = "，"), "，因此暂不进行因子命名和得分计算。")
   }
   rotation_note <- NULL
   if (valid && rotation != "none") {
     before <- sum(rowSums(abs(L) >= cutoff) > 1L)
     after <- sum(detail$table$达标载荷数 > 1L)
     interpretation <- if (rotation == "promax") {
-      "斜交旋转允许因子相关。模式载荷表示控制其他因子后的系数，结构载荷表示指标与因子的相关。"
+      "斜交旋转允许各公因子彼此相关。模式载荷表示控制其余因子后各因子对指标的直接权重，结构载荷表示指标与各因子之间的相关系数。"
     } else {
-      sprintf("正交旋转%s Kaiser 标准化，重新分配各因子的方差贡献，旋转前后共同度的最大绝对差为 %.2g。",
-              if (normalize) "采用" else "未采用", max(abs(rowSums(L^2) - rot$h2)))
+      sprintf("方差最大正交旋转%s Kaiser 标准化，只重新分配各公因子的方差贡献，不改变各指标共同度（旋转前后最大数值差为 %.2g）。",
+              if (normalize) "采用了" else "未采用", max(abs(rowSums(L^2) - rot$h2)))
     }
-    rotation_note <- paste0(interpretation, sprintf("以绝对载荷 %g 为界，旋转前后分别有 %d 项和 %d 项存在交叉载荷。", cutoff, before, after))
+    rotation_note <- paste0(interpretation, sprintf("以载荷绝对值 %g 为界，旋转前有 %d 项指标存在交叉载荷，旋转后为 %d 项。", cutoff, before, after))
   }
   notes <- c(d$text, diagnostics$text, sel$text, parallel$text, main, rotation_note,
              if (valid) detail$text, benchmark$text, scoring$text)
@@ -391,12 +408,12 @@ run_fa <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   brief <- c(适用性 = dr_brief_test(d, diagnostics))
   if (valid) {
     decision <- switch(rule, manual = "按题设", cumulative = sprintf("按累计贡献率 %g%% 的标准，", 100 * target), kaiser = "")
-    brief["提取与旋转"] <- sprintf("相关阵中%s。%s%s，累计解释 %.2f%% 的总方差。", sel$count, decision, extraction, explained)
+    brief["提取与旋转"] <- sprintf("相关阵中%s。%s%s，累计解释总方差的 %.2f%%。", sel$count, decision, extraction, explained)
     brief["因子含义"] <- detail$brief
     brief["共同度与归属"] <- detail$structure
   } else {
     brief["提取与旋转"] <- sprintf("相关阵中%s。%s。", sel$count, extraction)
-    brief["估计情况"] <- paste0(paste(status, collapse = "，"), "，不作因子命名和评分。")
+    brief["估计情况"] <- paste0(paste(status, collapse = "，"), "，暂不进行因子命名和得分计算。")
   }
   if (length(benchmark$ml_brief)) brief["模型拟合"] <- benchmark$ml_brief
   meta <- list(n = d$n, k = k, kmo = if (diagnostics$singular) NA_real_ else tables$适用性检验$KMO,

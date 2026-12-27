@@ -9,13 +9,17 @@ dr_table <- function(x, label = "变量") {
 
 dr_names <- function(x, limit = 5L) {
   if (!length(x)) return("无")
-  suffix <- if (length(x) > limit) sprintf("等 %d 项", length(x)) else ""
-  paste0(paste(head(x, limit), collapse = "、"), suffix)
+  shown <- head(x, limit)
+  suffix <- if (length(x) > limit) {
+    pad <- if (grepl("[A-Za-z0-9]$", tail(shown, 1L))) " " else ""
+    sprintf("%s等 %d 项", pad, length(x))
+  } else ""
+  paste0(paste(shown, collapse = "、"), suffix)
 }
 
 dr_number <- function(x, label, lower = -Inf, upper = Inf, integer = FALSE) {
   if (length(x) != 1L || !is.finite(x) || x < lower || x > upper || (integer && x != floor(x)))
-    stop(label, "超出范围或格式不符，请检查输入。", call. = FALSE)
+    stop(label, "超出允许范围或格式不正确，请检查输入。", call. = FALSE)
 }
 
 dr_vector <- function(x, numeric = FALSE) {
@@ -23,19 +27,19 @@ dr_vector <- function(x, numeric = FALSE) {
   entries <- trimws(unlist(strsplit(as.character(x), "[,，;；]+")))
   if (!numeric) return(entries)
   values <- suppressWarnings(as.numeric(entries))
-  if (any(!is.finite(values))) stop("请用逗号分隔数值。", call. = FALSE)
+  if (any(!is.finite(values))) stop("请填写有限数值，并用逗号分隔。", call. = FALSE)
   values
 }
 
 # 每行是观测时，统一用同一批完整记录拟合。给定矩阵时不能反推个体得分。
 dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL, module = "pca") {
   if (length(vars) < 2 || anyDuplicated(vars) || !all(vars %in% names(data)))
-    stop("请至少选择两个不同的数值指标。")
-  if (any(c(id_col, y) %in% vars) || anyDuplicated(c(id_col, y))) stop("请从分析指标中去掉编号和回归结局。")
-  if (!all(c(id_col, y) %in% names(data))) stop("编号列或结局列不存在。")
+    stop("请至少选择两个互不重复的数值指标。")
+  if (any(c(id_col, y) %in% vars) || anyDuplicated(c(id_col, y))) stop("编号列和回归结局不能同时作为分析指标，请先移除。")
+  if (!all(c(id_col, y) %in% names(data))) stop("所选的编号列或结局列不在数据表中，请重新选择。")
   needed <- c(vars, y)
   is_num <- vapply(data[needed], is.numeric, logical(1))
-  if (!all(is_num)) stop("应选连续数值列，请检查 ", dr_names(needed[!is_num]), "。")
+  if (!all(is_num)) stop("分析指标和结局都应为数值列，请检查 ", dr_names(needed[!is_num]), "。")
   p <- length(vars)
   labels <- vars
   course_labels <- attr(data, "exam_course_labels")[[module]]
@@ -49,9 +53,9 @@ dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL, module = "
     finite <- rowSums(!is.finite(as.matrix(data[needed]))) == 0
     x <- as.matrix(data[finite, vars, drop = FALSE])
     n <- nrow(x)
-    if (n < 3) stop("去掉缺失和非有限值后，有效记录不足 3 条。")
+    if (n < 3) stop("剔除含缺失值或非有限值的行后，剩余完整记录不足 3 条，无法进行分析。")
     sd0 <- apply(x, 2, sd)
-    if (any(sd0 == 0)) stop("常数列无法标准化，请移除 ", dr_names(vars[sd0 == 0]), "。")
+    if (any(sd0 == 0)) stop("常数列的方差为 0，无法标准化或降维，请先移除 ", dr_names(vars[sd0 == 0]), "。")
     ids <- if (is.null(id_col)) exam_file_rows(data)[finite] else as.character(data[[id_col]][finite])
     keys <- data.frame(原行号 = which(finite), 标识 = ids)
     desc <- data.frame(变量 = vars, 均值 = colMeans(x), 标准差 = sd0, 方差 = sd0^2,
@@ -60,26 +64,29 @@ dr_input <- function(data, vars, id_col, input_type, n_obs, y = NULL, module = "
     subject <- exam_subject(data)
     field_names <- sub("^[^（]+（(.+)）$", "\\1", labels)
     grades <- subject == "学生" && all(exam_grade_fields(field_names))
-    intro <- if (grades) sprintf("分析 %s的 %d 门成绩。", exam_count(n, subject), p) else
+    intro <- if (grades) sprintf("共纳入 %s，分析其 %d 门成绩。", exam_count(n, subject), p) else
       sprintf("共纳入 %s，分析 %d 项指标。", exam_count(n, subject), p)
-    if (any(!finite)) intro <- paste0(sprintf("剔除 %d 条含缺失或非有限值的记录后，", sum(!finite)), intro)
+    if (any(!finite)) intro <- paste0(sprintf("剔除 %d 条含缺失值或非有限值的记录后，", sum(!finite)), intro)
     return(list(x = x, keys = keys, desc = desc, n = n, S = cov(x), R = cor(x), labels = labels,
                 subject = subject, references = exam_ref(data, id_col, which(finite)), grades = grades, text = intro))
   }
-  if (!input_type %in% c("cor", "cov")) stop("数据类型应为 raw、cor 或 cov。")
-  if (!is.null(y)) stop("主成分回归需要个体原始数据。")
+  if (!input_type %in% c("cor", "cov")) stop("输入数据类型应为 raw（原始数据）、cor（相关阵）或 cov（协方差阵）。")
+  if (!is.null(y)) stop("主成分回归需要逐条观测的原始数据，仅输入矩阵无法拟合。")
   a <- as.matrix(data[vars])
   if (nrow(a) != p || any(!is.finite(a)) || max(abs(a - t(a))) > 1e-7 || any(diag(a) <= 0))
-    stop("请按行列相同的变量顺序提供完整对称方阵，对角元必须为正。")
-  if (input_type == "cor" && any(abs(diag(a) - 1) > 1e-7)) stop("相关阵的对角元应为 1。")
+    stop("请按行列相同的指标顺序提供完整的对称方阵，且对角线元素必须为正数。")
+  if (input_type == "cor" && any(abs(diag(a) - 1) > 1e-7)) stop("相关阵的对角线元素应全部为 1，请核对数据。")
   rownames(a) <- vars
   if (min(eigen(cov2cor(a), symmetric = TRUE, only.values = TRUE)$values) < -1e-8)
-    stop("矩阵不是半正定的，请核对录入值、舍入精度及行列顺序。")
+    stop("输入的矩阵不符合半正定要求（存在负特征值），请核对录入数值、舍入精度和行列顺序。")
   if (is.null(n_obs) || is.na(n_obs)) n_obs <- NA_integer_ else dr_number(n_obs, "样本量", 3, Inf, TRUE)
-  list(S = if (input_type == "cov") a, R = cov2cor(a), n = n_obs, labels = labels,
-       text = paste0("题给", if (input_type == "cor") "相关阵" else "协方差阵",
-                     if (is.na(n_obs)) "，未给样本量，略去依赖样本量的检验" else paste0("，样本量 ", n_obs),
-                     "。仅凭矩阵无法计算个体得分。"))
+  mat_name <- if (input_type == "cor") "相关阵" else "协方差阵"
+  matrix_intro <- if (is.na(n_obs)) {
+    sprintf("本题仅给出 %d 项指标的%s，未提供样本量，因此略去需要样本量的统计检验，也无法计算个体得分。", p, mat_name)
+  } else {
+    sprintf("本题仅给出 %d 项指标的%s，样本量为 %d。由于缺少原始个体数据，无法计算个体得分。", p, mat_name, n_obs)
+  }
+  list(S = if (input_type == "cov") a, R = cov2cor(a), n = n_obs, labels = labels, text = matrix_intro)
 }
 
 dr_diagnostics <- function(d, alpha) {
@@ -88,11 +95,11 @@ dr_diagnostics <- function(d, alpha) {
   p <- ncol(R)
   pairs <- which(upper.tri(R), arr.ind = TRUE)
   pair <- pairs[which.max(abs(R[pairs])), ]
-  start <- sprintf("绝对相关最强的一对为 %s 和 %s（r = %.3f）。",
+  start <- sprintf("两两相关中，绝对值最大的一对是 %s 和 %s（r = %.3f）。",
                    colnames(R)[pair[1]], colnames(R)[pair[2]], R[pair[1], pair[2]])
   if (rcond(R) < 1e-12) {
     return(list(tables = list(相关阵 = dr_table(R)), singular = TRUE,
-                text = paste0(start, "相关阵奇异或接近奇异，常规偏相关、KMO 和 Bartlett 球形检验不适用。")))
+                text = paste0(start, "相关阵奇异或接近奇异（存在完全或近似线性相关），常规偏相关、KMO 和 Bartlett 球形检验均不适用。")))
   }
   inv <- solve(R)
   partial <- -cov2cor(inv)
@@ -114,16 +121,18 @@ dr_diagnostics <- function(d, alpha) {
   diag(partial) <- 1
   indicators <- data.frame(变量 = colnames(R), 单项MSA = msa, 初始共同度SMC = 1 - 1 / diag(inv),
                            方差膨胀因子 = diag(inv), row.names = NULL)
-  note <- if (is.na(kmo)) grade else sprintf("KMO = %.4f，%s", kmo, if (grade == "勉强可用") grade else paste0("适用性", grade))
-  if (p == 2 && is.finite(kmo)) note <- "两指标非零相关时 KMO 恒为 0.5，降维效果主要取决于首轴贡献率"
-  judgement <- if (is.na(prob)) "有效样本量未知或不足，未做 Bartlett 检验。" else {
-    conclusion <- if (prob >= alpha) "尚无充分证据表明总体相关阵偏离单位阵，降维依据有限。" else
-      if (isTRUE(kmo >= .6)) "总体相关阵显著偏离单位阵，支持提取共同结构。" else
-        "总体相关阵显著偏离单位阵。"
+  note <- if (is.na(kmo)) "各指标间相关均为 0，KMO 无法计算" else
+    sprintf("KMO = %.4f，%s", kmo, if (grade == "勉强可用") "降维适用性勉强可用" else paste0("降维适用性", grade))
+  if (p == 2 && is.finite(kmo)) note <- "仅有两项指标且存在非零相关时，KMO 恒为 0.5000，是否适合降维主要看第一主成分的方差贡献率"
+  judgement <- if (is.na(prob)) "由于样本量未知或不足，未进行 Bartlett 球形检验。" else {
+    conclusion <- if (prob >= alpha) "尚无充分证据表明总体相关阵偏离单位阵，指标间相关性偏弱，降维依据有限。" else
+      if (p == 2) "拒绝总体相关阵为单位阵的原假设，两项指标存在显著相关。" else
+        if (isTRUE(kmo >= .6)) "拒绝总体相关阵为单位阵的原假设，指标间存在显著相关，适合提取共同结构。" else
+          "拒绝总体相关阵为单位阵的原假设，指标间虽有统计显著的相关，但整体 KMO 偏低。"
     sprintf("Bartlett 球形检验 χ²(%d) = %.3f，%s（α = %g），%s", df, chi, p_phrase(prob), alpha, conclusion)
   }
   weak <- colnames(R)[is.na(msa) | msa < .5 - 1e-12]
-  if (length(weak)) judgement <- paste0(judgement, dr_names(weak), " 的单项采样适切性（MSA）低于 0.5 或无定义。")
+  if (length(weak)) judgement <- paste0(judgement, "单项采样适切性（MSA）衡量单个指标适合降维的程度，其中 ", dr_names(weak), " 的 MSA 低于 0.5 或无法计算。")
   list(tables = list(适用性检验 = test, 相关阵 = dr_table(R), 单项适用性 = indicators,
                      偏相关阵 = dr_table(partial), 相关阵的逆 = dr_table(inv)),
        singular = FALSE, smc = 1 - 1 / diag(inv), text = paste0(start, note, "。", judgement))
@@ -145,21 +154,27 @@ dr_selection <- function(values, rule, k, target, standardized, noun) {
   dr_number(k, paste0("保留", noun, "数（上限 ", rank, "）"), 1, rank, TRUE)
   count <- if (above) sprintf("有 %d 个特征值大于%s", above, cutoff) else
     sprintf("没有特征值大于%s", cutoff)
-  reason <- switch(rule, manual = "按题设", kaiser = if (above) "按特征值准则" else "仅为展示首轴，",
-                   cumulative = "按累计贡献率准则")
+  action <- switch(rule,
+    manual = sprintf("本次按题设保留 %d 个%s", k, noun),
+    kaiser = if (above) sprintf("本次按特征值准则保留 %d 个%s", k, noun) else
+      sprintf("由于所有特征值均未大于%s，本次仅保留第 1 个%s用于展示", cutoff, noun),
+    cumulative = sprintf("本次按累计贡献率达到 %g%% 的准则保留 %d 个%s", target * 100, k, noun))
   contribution <- if (noun == "主成分") sprintf("累计解释总方差的 %.2f%%", 100 * cum[k]) else
     sprintf("原相关阵前 %d 个特征值占总方差的 %.2f%%", k, 100 * cum[k])
-  statement <- sprintf("%s，累计贡献率达到 %g%% 需保留 %d 个%s。%s%s保留 %d 个，%s。",
-                       count, target * 100, reach, noun, if (above != reach) "两条准则有分歧，本次" else "",
-                       reason, k, contribution)
-  if (k == length(values)) statement <- paste0(statement, "全部保留，维数未减少。")
+  statement <- sprintf("%s，若要求累计贡献率达到 %g%% 则需保留 %d 个%s。%s%s，%s。",
+                       count, target * 100, reach, noun, if (above != reach) "两条准则存在分歧，" else "",
+                       action, contribution)
+  if (k == length(values)) statement <- paste0(statement, "此时保留了全部维度，并未实现降维。")
   if (k < length(values) && abs(values[k] - values[k + 1]) < max(values) * 1e-8)
-    statement <- paste0(statement, "截点两侧特征值相同或极接近，该处单个方向不唯一或不稳定。")
+    statement <- paste0(statement, "截断处相邻两个特征值相同或极为接近，对应方向不唯一，单独解释该轴时稳定性较差。")
   tab <- data.frame(序号 = seq_along(values), 特征值 = values, 贡献率百分比 = 100 * prop,
                     累计百分比 = 100 * cum, 保留 = seq_along(values) <= k)
-  brief <- sprintf("%s，%s保留 %d 个%s，%s。", count, reason, k, noun, contribution)
-  if (rule == "kaiser" && above > 0L) brief <- sprintf("%s，保留这 %d 个%s，%s。", count, k, noun, contribution)
-  if (k == length(values)) brief <- paste0(brief, "保留了全部维度。")
+  brief <- switch(rule,
+    kaiser = if (above > 0L) sprintf("%s，保留这 %d 个%s，%s。", count, k, noun, contribution) else
+      sprintf("%s，仅保留第 1 个%s用于展示，%s。", count, noun, contribution),
+    cumulative = sprintf("%s，按累计贡献率达到 %g%% 的标准保留 %d 个%s，%s。", count, target * 100, k, noun, contribution),
+    manual = sprintf("%s，按题设保留 %d 个%s，%s。", count, k, noun, contribution))
+  if (k == length(values)) brief <- paste0(brief, "此时保留了全部维度。")
   list(k = k, rank = rank, table = tab, text = statement, brief = brief, count = count)
 }
 
@@ -188,9 +203,9 @@ pca_axes <- function(A, orient, flip) {
   values <- pmax(eig$values, 0)
   V <- eig$vectors
   dimnames(V) <- list(colnames(A), paste0("PC", seq_along(values)))
-  if (!orient %in% c("largest", "sum", "eigen", "rotation")) stop("未知的特征向量定向方式。")
+  if (!orient %in% c("largest", "sum", "eigen", "rotation")) stop("未知的特征向量方向设置，请重新选择。")
   if (orient == "rotation") {
-    if (ncol(A) != 2) stop("纯旋转定向仅适用于两个指标。")
+    if (ncol(A) != 2) stop("二维纯旋转定向仅适用于 2 项指标。")
     if (V[1, 1] < 0) V[, 1] <- -V[, 1]
     if (det(V) < 0) V[, 2] <- -V[, 2]
   } else if (orient != "eigen") {
@@ -198,7 +213,7 @@ pca_axes <- function(A, orient, flip) {
     V[, ref < 0] <- -V[, ref < 0]
   }
   if (length(flip)) {
-    if (!all(flip %in% seq_along(values))) stop("翻转的轴编号超出范围。")
+    if (!all(flip %in% seq_along(values))) stop("需要翻转的轴编号超出有效范围，请检查输入。")
     V[, flip] <- -V[, flip, drop = FALSE]
   }
   # 相关载荷是原变量与得分的相关。协方差阵下还需除以原变量标准差。
@@ -209,7 +224,7 @@ pca_axes <- function(A, orient, flip) {
 
 pca_axis_text <- function(axes, ix, labels, axis_names, grades = FALSE) {
   V <- axes$V[, ix, drop = FALSE]
-  if (length(axis_names) && length(axis_names) != ncol(V)) stop("请填写与保留主成分数相同的名称，或将命名栏留空。")
+  if (length(axis_names) && length(axis_names) != ncol(V)) stop("主成分名称的个数须与保留的主成分数一致，或将命名栏留空。")
   if (length(axis_names)) colnames(V) <- paste0(colnames(V), "（", axis_names, "）")
   paragraphs <- brief <- character(ncol(V))
   short_labels <- if (ncol(V) > 3L) rownames(V) else labels
@@ -225,8 +240,13 @@ pca_axis_text <- function(axes, ix, labels, axis_names, grades = FALSE) {
     if (any(pos) && any(neg)) {
       positive <- which(pos)[order(abs(b[pos]), decreasing = TRUE)]
       negative <- which(neg)[order(abs(b[neg]), decreasing = TRUE)]
-      direction <- sprintf("%s 与 %s 形成对比，得分越高越偏向前者。",
-                           dr_names(labels[positive], 3), dr_names(labels[negative], 3))
+      pos_txt <- dr_names(labels[positive], 3)
+      neg_txt <- dr_names(labels[negative], 3)
+      sp_l <- if (grepl("[A-Za-z0-9]$", pos_txt)) " " else ""
+      sp_r <- if (grepl("^[A-Za-z0-9]", neg_txt)) " " else ""
+      sp_e <- if (grepl("[A-Za-z0-9]$", neg_txt)) " " else ""
+      direction <- sprintf("%s%s与%s%s%s系数符号相反，形成对比，得分越高说明前者相对越突出。",
+                           pos_txt, sp_l, sp_r, neg_txt, sp_e)
       # 同一方向的系数接近时，合并说明这组指标的含义。
       leading <- function(indices) {
         prominent <- indices[abs(b[indices]) >= .8 * abs(b[indices[1]])]
@@ -235,34 +255,40 @@ pca_axis_text <- function(axes, ix, labels, axis_names, grades = FALSE) {
       short <- if (grades) {
         sprintf("反映 %s 与 %s 的相对差异，得分越高，前者的成绩相对越好", leading(positive), leading(negative))
       } else {
-        sprintf("反映 %s 与 %s 的对比，得分越高越偏向前者", leading(positive), leading(negative))
+        sprintf("反映 %s 与 %s 的对比，得分越高说明前者相对越突出", leading(positive), leading(negative))
       }
       if (min(sum(b[pos]^2), sum(b[neg]^2)) < .01) {
-        direction <- "一侧的系数平方和不足 1%，变异主要来自另一侧。"
+        direction <- sprintf("另一侧系数平方和不足 1%%，该轴变异主要由 %s 决定（系数 %+.3f）。", labels[top[1]], b[top[1]])
         short <- sprintf("主要反映 %s 的变化（系数 %+.2f）", short_labels[top[1]], b[top[1]])
       }
     } else {
       same_sign <- if (any(pos)) "正" else "负"
       change <- if (any(pos)) "高" else "低"
-      if (grades && all(pos | neg)) {
-        direction <- sprintf("各科系数均为%s，得分越高，整体成绩越%s。", same_sign, change)
+      all_nonzero <- all(pos | neg)
+      coef_scope <- if (all_nonzero) "各指标系数" else "非零系数"
+      if (grades && all_nonzero) {
+        direction <- sprintf("各科系数均为%s，得分越高说明整体成绩越%s。", same_sign, change)
         short <- sprintf("反映整体成绩，各科系数均为%s，%s", same_sign,
-                         if (any(pos)) "成绩越好，得分越高" else "成绩越好，得分越低")
+                         if (any(pos)) "成绩越好则得分越高" else "成绩越好则得分越低")
       } else if (sum(pos | neg) == 1L) {
-        short <- sprintf("反映 %s 的变化（系数 %+.2f）", short_labels[top[1]], b[top[1]])
+        short <- sprintf("主要反映 %s 的变化（系数 %+.2f）", short_labels[top[1]], b[top[1]])
         direction <- paste0(short, "。")
       } else {
-        direction <- sprintf("非零系数均为%s，得分越高，相应指标的加权平均值越%s。", same_sign, change)
-        short <- sprintf("反映各项指标的整体水平，非零系数均为%s，%s 的权重最大（%+.2f）",
-                         same_sign, short_labels[top[1]], b[top[1]])
+        direction <- sprintf("%s均为%s，得分越高说明这些指标的综合水平越%s。", coef_scope, same_sign, change)
+        short <- sprintf("反映各项指标的整体水平，%s均为%s，其中 %s 的权重最大（%+.2f）",
+                         coef_scope, same_sign, short_labels[top[1]], b[top[1]])
       }
     }
     brief[j] <- sprintf("%s（%.1f%%）%s", colnames(V)[j], 100 * axes$values[j] / sum(axes$values), short)
-    paragraphs[j] <- sprintf("%s 解释 %.2f%% 的变异，主要得分系数为 %s。%s", colnames(V)[j],
+    paragraphs[j] <- sprintf("%s 解释总方差的 %.2f%%，主要得分系数依次为 %s。%s", colnames(V)[j],
                              100 * axes$values[j] / sum(axes$values), evidence, direction)
   }
   weak <- apply(abs(axes$C[, ix, drop = FALSE]), 1, max) < .3
-  if (any(weak)) paragraphs <- c(paragraphs, paste0(dr_names(labels[weak]), " 与各保留成分的绝对相关均低于 0.3，压缩后这些指标的信息保留有限。"))
+  if (any(weak)) {
+    weak_txt <- dr_names(labels[weak])
+    sp <- if (grepl("[A-Za-z0-9]$", weak_txt)) " " else ""
+    paragraphs <- c(paragraphs, paste0(weak_txt, sp, "与各保留主成分的相关系数绝对值均低于 0.3，降维后这些指标保留的信息较少。"))
+  }
   separator <- "。"
   list(text = paragraphs, brief = paste0(paste(brief, collapse = separator), "。"))
 }
@@ -272,7 +298,7 @@ pca_geometry <- function(d, A, axes, z, weights) {
   p <- ncol(A)
   W <- cbind(等权平均 = rep(1 / p, p), 等权单位方向 = rep(1 / sqrt(p), p))
   if (length(weights)) {
-    if (length(weights) != p || any(!is.finite(weights)) || !any(weights != 0)) stop("自定权重须按指标顺序逐项填写，且不能全为 0。")
+    if (length(weights) != p || any(!is.finite(weights)) || !any(weights != 0)) stop("自定义权重须按所选指标顺序逐项填写，且不能全为 0。")
     W <- cbind(W, 自定组合 = weights, 自定单位方向 = weights / sqrt(sum(weights^2)))
     if (all(weights >= 0)) W <- cbind(W, 学分权重 = weights / sum(weights))
   }
@@ -287,7 +313,7 @@ pca_geometry <- function(d, A, axes, z, weights) {
   plots <- list()
   note <- NULL
   if (length(weights)) {
-    note <- sprintf("题给权重的线性组合在分析尺度上的方差为 %.4g。将权重向量化为单位长度后方差为 %.4g，同尺度第一主轴的方差为 %.4g。",
+    note <- sprintf("按题给权重构成的线性组合在分析尺度上的方差为 %.4g。将权重向量化为单位长度后方差为 %.4g，而同一尺度下第一主成分的方差为 %.4g。",
                     combo$分析尺度方差[3], combo$分析尺度方差[4], axes$values[1])
   }
   if (p == 2) {
@@ -298,7 +324,7 @@ pca_geometry <- function(d, A, axes, z, weights) {
     tables$二维旋转 <- data.frame(首轴角度 = angle, 基底行列式 = det(V),
                               四十五度方差1 = alt_cov[1, 1], 四十五度方差2 = alt_cov[2, 2],
                               四十五度协方差 = alt_cov[1, 2])
-    note <- c(note, sprintf("在分析尺度上，第一主轴与 %s 正半轴的有向夹角为 %.2f°。两轴方差 %.4g 和 %.4g，合计 %.4g。换成 45° 正交基，协方差为 %.4g。",
+    note <- c(note, sprintf("在分析尺度上，第一主轴与 %s 正半轴的有向夹角为 %.2f°。两个主轴的方差分别为 %.4g 和 %.4g，合计 %.4g。若换为 45° 方向的正交基，两个新坐标间的协方差为 %.4g。",
                     vars[1], angle, axes$values[1], axes$values[2], sum(axes$values), alt_cov[1, 2]))
     if (!is.null(z)) plots$二维主轴 <- exam_plot(function() {
       lim <- max(abs(z)) * 1.08
@@ -320,7 +346,7 @@ pca_geometry <- function(d, A, axes, z, weights) {
 pca_regression <- function(d, y, yname, axes, scores, selection, divisor, ridge_lambda,
                            ridge_max, ridge_step) {
   X <- d$x
-  if (sd(y) == 0) stop("回归结局为常数，无法比较拟合优度。")
+  if (sd(y) == 0) stop("回归结局为常数，方差为 0，无法拟合回归或比较拟合优度。")
   r <- selection$rank
   k <- selection$k
   T <- scores[, seq_len(r), drop = FALSE]
@@ -345,26 +371,27 @@ pca_regression <- function(d, y, yname, axes, scores, selection, divisor, ridge_
                  回归拟合值 = data.frame(d$keys, 实测 = y, 主成分回归 = pred[, k], 普通最小二乘 = ols$fitted.values))
   tables$含结局相关阵 <- dr_table(cor(cbind(X, setNames(data.frame(y), yname))))
   changed <- colnames(X)[which(slopes[, k] * ols$coefficients[-1] < 0)]
-  message <- if (k == ncol(X)) "保留全部成分时，回归系数和拟合值与普通最小二乘回归一致。" else
-    if (r < ncol(X)) "设计阵不满秩，普通最小二乘回归系数不唯一。" else
-      sprintf("与普通最小二乘回归（R² = %.4f）相比，样本内解释率降低 %.3f 个百分点。", r2_ols, 100 * (r2_ols - r2[k]))
-  if (length(changed)) message <- paste0(message, dr_names(changed), " 的系数变号，说明其方向对成分取舍敏感。")
-  brief <- sprintf("以 %s 为结局，前 %d 个主成分的回归 R² = %.4f，普通最小二乘回归 R² = %.4f。", yname, k, r2[k], r2_ols)
+  message <- if (k == ncol(X)) "保留全部主成分时，还原后的回归系数和拟合值与普通最小二乘回归完全一致。" else
+    if (r < ncol(X)) "自变量设计阵不满秩，普通最小二乘回归系数不唯一。" else
+      sprintf("与普通最小二乘回归（R² = %.4f）相比，主成分回归的样本内 R² 降低了 %.3f 个百分点。", r2_ols, 100 * (r2_ols - r2[k]))
+  if (length(changed)) message <- paste0(message, "其中 ", dr_names(changed), " 的回归系数符号发生改变，说明其估计方向对成分取舍较敏感。")
+  brief <- sprintf("以 %s 为结局，用前 %d 个主成分拟合回归的 R² = %.4f，普通最小二乘回归的 R² = %.4f。", yname, k, r2[k], r2_ols)
   if (length(changed)) {
     term <- changed[1]
-    brief <- paste0(brief, sprintf("%s 的系数从普通回归的 %.4f 变为 %.4f，方向对成分取舍敏感。",
+    brief <- paste0(brief, sprintf("其中 %s 的回归系数从普通最小二乘的 %.4f 变为 %.4f，方向对成分取舍较敏感。",
                                    term, ols$coefficients[term], slopes[term, k]))
   }
-  if (r < ncol(X)) brief <- sprintf("设计阵不满秩，普通最小二乘系数不唯一。以 %s 为结局，主成分回归 R² = %.4f。", yname, r2[k])
+  if (r < ncol(X)) brief <- sprintf("自变量设计阵不满秩，普通最小二乘回归系数不唯一。以 %s 为结局，主成分回归的 R² = %.4f。", yname, r2[k])
   if (k < r) {
     last <- (k + 1):r
     delta <- diff(c(0, r2))
     most <- last[which.max(delta[last])]
-    message <- paste0(message, sprintf("舍弃的成分中，PC%d 对结局的增量 R² 最大（%.4f）。", most, delta[most]))
+    message <- paste0(message, sprintf("在被舍弃的成分中，PC%d 对结局的增量 R² 最大，为 %.4f。", most, delta[most]))
   }
-  equation <- dr_equations(slopes[, k, drop = FALSE], colnames(X))
-  text <- sprintf("以 %s 为结局，用前 %d 个得分回归，得分尺度截距为 %.4g。还原到原量纲后，预测值 = %.4g + (%s)，R² = %.4f。%s",
-                  yname, k, mean(y), intercepts[k], equation, r2[k], message)
+  signs <- ifelse(slopes[, k] >= 0, "+", "−")
+  rhs <- paste(sprintf("%s %.4g×%s", signs, abs(slopes[, k]), colnames(X)), collapse = " ")
+  text <- sprintf("以 %s 为结局，用前 %d 个主成分得分建立回归，得分尺度上的截距即结局均值 %.4g。将系数还原到原始指标尺度后，%s 的预测值 = %.4g %s，样本内 R² = %.4f。%s",
+                  yname, k, mean(y), yname, intercepts[k], rhs, r2[k], message)
   plots <- list()
   if (!is.null(ridge_lambda)) {
     ridge <- pca_ridge(X, y, ridge_lambda, ridge_max, ridge_step)
@@ -415,8 +442,8 @@ pca_ridge <- function(X, y, ridge_lambda, ridge_max, ridge_step) {
     abline(h = 0, v = grid[best], lty = 3)
     if (ncol(X) <= 12) legend("topright", colnames(X), col = cols, lty = 1, bty = "n")
   })
-  text <- sprintf("岭回归取 λ = %g 时 R² = %.4f。广义交叉验证（GCV）在 λ = %g 时最小，对应 R² = %.4f。", ridge_lambda, ridge_r2[manual], grid[best], ridge_r2[best])
-  if (grid[best] == ridge_max) text <- paste0(text, "最小值位于搜索上界。")
+  text <- sprintf("岭回归取指定岭参数 λ = %g 时，样本内 R² = %.4f。按广义交叉验证（GCV）准则，λ = %g 时 GCV 最小，对应 R² = %.4f。", ridge_lambda, ridge_r2[manual], grid[best], ridge_r2[best])
+  if (grid[best] == ridge_max) text <- paste0(text, "该最小值落在当前搜索上界，可适当调高上限继续观察。")
   list(path = path, predicted = predicted, comparison = comparison, plot = plot, text = text)
 }
 
@@ -457,9 +484,10 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
   best <- pca_ranking_text(d, scores[, 1], if (sel$k > 1) index)
   contrast <- apply(axes$V[, ix, drop = FALSE], 2, function(b) any(b < -1e-8) && any(b > 1e-8))
   ranking <- if (any(contrast)) {
-    if (sel$k == 1) "首轴反映指标间的相对差异。" else "保留的成分含对比轴，加权排名也反映结构差异。"
-  } else "指标取向一致时，可按首轴得分比较整体水平。"
-  text <- paste0(if (sel$k > 1) "以各保留主成分的方差贡献率为权重，归一化后计算综合得分。", best, ranking)
+    if (sel$k == 1) "第一主成分正负系数相间，反映的是指标间的相对差异，不宜直接当作整体高低的排名。" else
+      "所保留的成分中包含正负系数相间的对比轴，按方差贡献率加权得到的综合得分也会混入结构偏向差异。"
+  } else "各指标系数方向一致，可按第一主成分得分比较整体水平。"
+  text <- paste0(if (sel$k > 1) "将各保留主成分的方差贡献率归一化作为权重，计算每个对象的加权综合得分。", best, ranking)
   brief <- c(综合评价 = best)
   if (rcond(d$R) >= 1e-12) {
     dist2 <- mahalanobis(d$x, colMeans(d$x), d$S, tol = 0)
@@ -468,7 +496,7 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
   }
   if (length(drop_vars)) {
     left <- setdiff(colnames(A), drop_vars)
-    if (length(left) < 2 || !all(drop_vars %in% colnames(A))) stop("删项敏感性分析需至少留下两个所选指标。")
+    if (length(left) < 2 || !all(drop_vars %in% colnames(A))) stop("删项敏感性分析需在所选指标中操作，且删除后至少保留两项指标。")
     reduced <- pca_axes(A[left, left], "largest", NULL)
     reduced_score <- drop(z[, left] %*% reduced$V[, 1])
     if (cor(reduced_score, scores[, 1]) < 0) reduced_score <- -reduced_score
@@ -477,16 +505,16 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
                                    原排名 = rank_pc1, 删项排名 = rank_new, 名次上升 = rank_pc1 - rank_new)
     rank_cor <- cor(rank_pc1, rank_new)
     max_change <- max(abs(rank_pc1 - rank_new))
-    brief <- c(brief, 删项对照 = sprintf("删除 %s 后，新旧首轴排名的 Spearman 相关为 %.3f，最大名次变动为 %g。",
+    brief <- c(brief, 删项对照 = sprintf("剔除 %s 后，新旧第一主成分排名的 Spearman 秩相关为 %.3f，最大名次变动为 %g 位。",
                                          dr_names(drop_vars), rank_cor, max_change))
-    text <- c(text, sprintf("固定样本并删除%s后，首轴解释率由 %.2f%% 变为 %.2f%%。统一符号后，新旧首轴得分的 Pearson 相关为 %.3f，排名的 Spearman 相关为 %.3f，最大名次变动为 %g。",
+    text <- c(text, sprintf("保持同一批样本并剔除 %s 后，第一主成分的方差贡献率由 %.2f%% 变为 %.2f%%。统一主轴方向后，新旧第一主成分得分的 Pearson 相关为 %.3f，排名的 Spearman 秩相关为 %.3f，最大名次变动为 %g 位。",
                             dr_names(drop_vars), sel$table$贡献率百分比[1], 100 * reduced$values[1] / sum(reduced$values),
                             cor(reduced_score, scores[, 1]), rank_cor, max_change))
   }
   group_id <- factor(rep("全体", nrow(d$x)))
   if (!is.null(group)) {
     group_id <- addNA(factor(group), ifany = TRUE)
-    if (nlevels(group_id) > 30) stop("分组超过 30 类，请核对是否把编号当成了组别。")
+    if (nlevels(group_id) > 30) stop("分组数量超过 30 类，请核对是否误将编号列选作了分组列。")
     levels(group_id)[is.na(levels(group_id))] <- "缺失组别"
     axis_ix <- seq_len(min(2L, sel$k))
     means <- aggregate(scores[, axis_ix, drop = FALSE], list(组别 = group_id), mean)
@@ -494,14 +522,17 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
     tables$分组得分均值 <- means
     groups <- as.character(means$组别)
     group_names <- ifelse(grepl("组$|^缺失组别$", groups), groups, paste(groups, "组"))
-    group_means <- sprintf("%s（%s）PC1 均值 %.3f", group_names, exam_count(means$例数, d$subject, FALSE), means$PC1)
-    if (sel$k >= 2) group_means <- paste0(group_means, sprintf("、PC2 均值 %.3f", means$PC2))
-    comparison <- paste0(dr_names(group_means), "。")
+    group_means <- sprintf("%s（%s）的 PC1 均值为 %.3f", group_names, exam_count(means$例数, d$subject, FALSE), means$PC1)
+    if (sel$k >= 2) group_means <- paste0(group_means, sprintf("，PC2 均值为 %.3f", means$PC2))
+    shown_groups <- if (length(group_means) > 5L) {
+      paste0(paste(head(group_means, 5L), collapse = "。"), "。其余组别见分组得分均值表。")
+    } else paste0(paste(group_means, collapse = "。"), "。")
+    comparison <- shown_groups
     if (nrow(means) == 2L && sel$k >= 2) {
-      comparison <- sprintf("%s与%s的 PC1 均值分别为 %.2f 和 %.2f，PC2 均值分别为 %.2f 和 %.2f。",
+      comparison <- sprintf("%s 与 %s 的 PC1 均值分别为 %.2f 和 %.2f，PC2 均值分别为 %.2f 和 %.2f。",
                             group_names[1], group_names[2], means$PC1[1], means$PC1[2], means$PC2[1], means$PC2[2])
     }
-    text <- c(text, paste0(dr_names(group_means), "。"))
+    text <- c(text, paste0("按组别比较主成分得分，", shown_groups))
     brief <- c(if (length(drop_vars)) brief["删项对照"], 分组比较 = comparison)
   }
   plot_scores <- exam_plot(function() {
@@ -522,20 +553,21 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
 # 两类降维题共用的手写检验结论。直接取本次适用性检验，不另行计算。
 dr_brief_test <- function(d, diagnostics) {
   sample <- if (is.null(d$x)) {
-    n <- if (is.na(d$n)) "未给样本量" else paste("样本量为", d$n)
+    n <- if (is.na(d$n)) "未给出样本量" else paste("样本量为", d$n)
     paste0("题目仅给出矩阵，", n, "，无法计算个体得分")
   } else {
     paste("共纳入", exam_count(d$n, d$subject))
   }
-  if (diagnostics$singular) return(paste0(sample, "。相关阵奇异或接近奇异，常规 KMO 和 Bartlett 检验不适用。"))
+  if (diagnostics$singular) return(paste0(sample, "。相关阵奇异或接近奇异，常规 KMO 和 Bartlett 球形检验均不适用。"))
   test <- diagnostics$tables$适用性检验
-  kmo <- if (is.na(test$KMO)) "KMO 无定义" else sprintf("KMO = %.3f", test$KMO)
-  if (is.na(test$P值)) return(paste0(sample, "。", kmo, "，未做 Bartlett 球形检验。"))
-  conclusion <- if (test$P值 >= test$检验水准) "未拒绝总体相关阵为单位阵的假设" else
-    if (isTRUE(test$KMO < .6) && ncol(d$R) > 2) "总体相关阵偏离单位阵，但 KMO 偏低" else "指标间存在显著相关"
+  kmo <- if (is.na(test$KMO)) "KMO 无法计算" else sprintf("KMO = %.3f", test$KMO)
+  if (is.na(test$P值)) return(paste0(sample, "。", kmo, "，因样本量未知或不足，未做 Bartlett 球形检验。"))
+  conclusion <- if (test$P值 >= test$检验水准) "未拒绝总体相关阵为单位阵的原假设，降维依据有限" else
+    if (isTRUE(test$KMO < .6) && ncol(d$R) > 2) "总体相关阵显著偏离单位阵，但整体 KMO 偏低" else "指标间存在显著相关"
   level <- if (test$检验水准 == .05) "" else sprintf("（α = %g）", test$检验水准)
-  sprintf("%s，%s。Bartlett 检验 χ²(%d) = %.2f，%s%s，%s。",
-          sample, kmo, test$自由度, test$Bartlett卡方, p_phrase(test$P值), level, conclusion)
+  sep <- if (is.null(d$x)) "。" else "，"
+  sprintf("%s%s%s。Bartlett 检验 χ²(%d) = %.2f，%s%s，%s。",
+          sample, sep, kmo, test$自由度, test$Bartlett卡方, p_phrase(test$P值), level, conclusion)
 }
 
 #' 相关阵或协方差阵主成分分析。vars 为指标名，y 为可选连续结局，
@@ -547,17 +579,23 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
                     ridge_step = .1) {
   args <- mget(setdiff(names(formals(run_pca)), "data"), envir = environment())
   d <- dr_input(data, vars, id_col, input_type, n_obs, y)
-  if (!is.null(group) && (!group %in% names(data) || group %in% vars)) stop("请另选分组列，不要把组别作为降维指标。")
-  A <- switch(basis, cor = d$R, cov = d$S, stop("分析矩阵应为 cor 或 cov。"))
-  if (is.null(A)) stop("只有相关阵时不能恢复原始方差，请选相关阵分析。")
-  if (is.null(d$x) && (length(group) || length(drop_vars))) stop("分组和删项排名对照需要原始个体数据。")
+  if (!is.null(group) && (!group %in% names(data) || group %in% vars)) stop("分组列应独立于降维指标，请另选分组列。")
+  A <- switch(basis, cor = d$R, cov = d$S, stop("分析矩阵应选择 cor（相关阵）或 cov（协方差阵）。"))
+  if (is.null(A)) stop("仅输入相关阵时无法恢复原始方差，请选择基于相关阵分析。")
+  if (is.null(d$x) && (length(group) || length(drop_vars))) stop("分组比较和删项排名对照均需要原始个体数据，仅输入矩阵无法进行。")
   standardized <- basis == "cor"
   diag_res <- dr_diagnostics(d, alpha)
   axes <- pca_axes(A, orient, flip)
   sel <- dr_selection(axes$values, rule, k, target, standardized, "主成分")
   ix <- seq_len(sel$k)
-  basis_text <- if (standardized) "取相关阵，先减均值再除以样本标准差，各项初始方差相同。" else
-    "取协方差阵，仅减均值，保留原始量纲，方差较大的指标更易影响主轴。"
+  basis_text <- if (is.null(d$x)) {
+    if (standardized) "分析基于标准化尺度的相关阵，各指标的初始方差均为 1。" else
+      "分析基于题给协方差阵，保留各指标原始量纲，方差较大的指标更容易影响主成分方向。"
+  } else if (standardized) {
+    "分析基于相关阵，即先将各项指标减均值再除以样本标准差，使各指标具有相同的初始方差 1。"
+  } else {
+    "分析基于协方差阵，仅对各项指标减均值并保留原始量纲，因此方差较大的指标更容易影响主成分方向。"
+  }
   unit <- if (standardized) "标准化" else "中心化"
   equations <- dr_equations(axes$V[, ix, drop = FALSE], paste0(unit, "(", vars, ")"))
   tables <- list(特征值与贡献率 = sel$table, 得分系数 = dr_table(axes$V),
@@ -571,7 +609,7 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   }
   axis_report <- pca_axis_text(axes, ix, d$labels, axis_names, isTRUE(d$grades))
   notes <- c(paste0(d$text, basis_text), diag_res$text, sel$text,
-             "各主成分互不相关，方差为相应特征值。单位特征向量给出得分系数，相关载荷反映原指标与成分得分的相关程度。",
+             "各主成分之间互不相关，各自的方差等于对应的特征值。单位特征向量给出得分方程中的系数，相关载荷则表示原指标与各主成分得分之间的相关系数。",
              axis_report$text)
   basis_name <- if (standardized) "相关阵" else "协方差阵"
   brief <- c(适用性 = dr_brief_test(d, diag_res), 保留个数 = paste0(basis_name, "中", sel$brief),
@@ -601,7 +639,7 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   plots <- c(plots, geometry$plots)
   notes <- c(notes, geometry$text)
   if (length(vars) == 2 && is.null(y)) {
-    brief["主轴方向"] <- sprintf("第一主轴与 %s 正半轴的有向夹角为 %.2f°，两个方向的方差分别为 %.4g 和 %.4g。",
+    brief["主轴方向"] <- sprintf("第一主轴与 %s 正半轴的有向夹角为 %.2f°，两主轴的方差分别为 %.4g 和 %.4g。",
                                   vars[1], tables$二维旋转$首轴角度, axes$values[1], axes$values[2])
   }
   if (!is.null(y)) {
@@ -631,7 +669,7 @@ dr_controls <- function(prefix, noun, target, manual, k, type) {
   shiny::tagList(
     shiny::selectInput(id("input_type"), "输入数据", c("每行一个对象" = "raw", "相关阵" = "cor", "协方差阵" = "cov"), selected = type),
     shiny::conditionalPanel(sprintf("input.%s_input_type !== 'raw'", prefix),
-      shiny::helpText("按行列相同的顺序选择整个方阵。样本量未知时留空。"),
+      shiny::helpText("请按行列相同的指标顺序选中整个方阵，样本量未知时留空即可。"),
       shiny::textInput(id("n_obs"), "原样本量", value = "", placeholder = "未知时留空")),
     shiny::selectInput(id("rule"), paste0(noun, "保留准则"),
       c("特征值大于平均值（相关阵为 1）" = "kaiser", "累计贡献率达标" = "cumulative",
