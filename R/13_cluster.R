@@ -1,0 +1,1157 @@
+## 聚类分析 | 本年课件第 7–27 页、两次课堂 R 脚本及 31 省作业
+## Q 型聚类的对象是行，R 型是列。分类标签仅用于描述和回填，不做组间显著性检验。
+
+.cl_distance <- c(euclidean = "欧氏距离", manhattan = "绝对值距离", maximum = "切比雪夫距离",
+                  minkowski = "明氏距离", canberra = "兰氏距离（求和）", canberra_mean = "兰氏距离（平均）",
+                  mahalanobis = "马氏距离", matching = "配合距离", binary = "Jaccard 距离", gower = "Gower 混合距离")
+.cl_linkage <- c(single = "最短距离法", complete = "最长距离法", average = "类平均法",
+                 ward.D2 = "离差平方和法（Ward.D2）", centroid = "重心法（课堂 R 原距离）",
+                 centroid_geom = "重心法（几何重心）", median = "中间距离法",
+                 average_rms = "类平均法（均方根距离）", flexible = "可变类平均法")
+.cl_similarity <- c(pearson = "Pearson 相关", spearman = "Spearman 秩相关", kendall = "Kendall 秩相关",
+                    cosine = "夹角余弦", phi = "二分类点相关 φ", tetra = "四分相关（课件正弦近似）",
+                    contingency = "Pearson 列联系数", cramer = "Cramér V（标准 min）",
+                    cramer_slide = "课件第 11 页列联公式（max）")
+.cl_transforms <- c(abs = "1 − |c|", signed = "1 − c", sine = "√(1 − c²)", squared = "1 − c²")
+.cl_initial <- c(random = "随机多起点", rows = "指定样品", manual = "输入中心矩阵", group = "预分组均值", density = "密度法",
+                 quantile = "分位数初值", ward = "Ward 分组均值")
+.cl_nongeometric <- c("matching", "binary", "gower")
+.cl_general <- c("single", "complete", "average", "average_rms", "flexible")
+.cl_colors <- c("#24608A", "#BF6410", "#087966", "#945695", "#B24942", "#517A21")
+.cl_matrix_limit <- 80L
+.cl_pair_limit <- 2000L
+
+.cl_int <- function(value, label, lower = 1L) {
+  if (length(value) != 1 || !is.finite(value) || value != floor(value) ||
+      value < lower || value > .Machine$integer.max) {
+    stop(label, "应为不小于 ", lower, " 的整数。")
+  }
+  as.integer(value)
+}
+
+.cl_row_numbers <- function(values, rows, label) {
+  if (!length(values) || anyDuplicated(values) || !all(values %in% rows)) {
+    stop(label, "请填入不同的有效行号。行号按传入的表从 1 开始，缺失剔除后不重排。")
+  }
+  match(values, rows)
+}
+
+.cl_text <- function(x, n = 8L) {
+  shown <- paste(utils::head(x, n), collapse = "、")
+  if (length(x) > n) paste0(shown, "等 ", length(x), " 个") else shown
+}
+
+.cl_matrix_table <- function(x, label = "对象") {
+  tbl <- data.frame(rownames(x), unclass(x), check.names = FALSE, row.names = NULL)
+  names(tbl) <- make.unique(c(label, colnames(x)))
+  tbl
+}
+
+.cl_binary <- function(df) {
+  as_binary <- function(x) {
+    if (is.factor(x)) x <- as.character(x)
+    if (!all(x %in% c(0, 1))) stop("二值指标需编码为 0、1，先确认 1 代表阳性。")
+    as.numeric(x)
+  }
+  vapply(df, as_binary, numeric(nrow(df)))
+}
+
+## 名义资料只比较标签，不对任意数字编码计算欧氏距离。
+.cl_categories <- function(df, distance) {
+  if (distance == "binary") return(stats::dist(.cl_binary(df), method = "binary"))
+  if (distance == "matching") {
+    df[] <- lapply(df, factor)
+  } else {
+    for (j in seq_along(df)) {
+      if (is.character(df[[j]]) || is.logical(df[[j]])) df[[j]] <- factor(df[[j]])
+    }
+  }
+  stats::as.dist(cluster::daisy(df, metric = "gower", warnBin = FALSE))
+}
+
+.cl_numeric <- function(df) {
+  bad <- names(df)[!vapply(df, is.numeric, logical(1))]
+  if (length(bad)) stop("此度量需要数值变量。请检查 ", .cl_text(bad), "，或改用分类资料度量。")
+  x <- as.matrix(df)
+  if (!all(is.finite(x))) stop("有无穷值，请核查数据。")
+  x
+}
+
+.cl_q_data <- function(df, distance, standardize, power, need_pairs) {
+  if (distance %in% .cl_nongeometric) {
+    note <- switch(distance, matching = "各列视为名义变量，距离等于不配合的指标比例。",
+                   binary = "仅比较至少一方阳性的指标，共同阴性不计入分母。两行全零时按 R 约定距离为 0。",
+                   gower = "数值按极差归一化，有序因子按等级，名义因子和文本按是否同类计距。数字编码的名义变量须先转成因子。")
+    return(list(d = .cl_categories(df, distance), note = note))
+  }
+  x <- .cl_numeric(df)
+  sd_x <- apply(x, 2, stats::sd)
+  if (distance %in% c("canberra", "canberra_mean")) {
+    if (any(x <= 0)) stop("课件兰氏距离要求原指标均为正值，不能对 Z 分数计算。")
+    d <- stats::dist(x, method = "canberra")
+    if (distance == "canberra_mean") d <- d / ncol(x)
+    note <- "用正值原数据，逐项计算绝对差除以两数之和。平均值与 R 的求和值仅相差指标个数这一倍数。"
+  } else if (distance == "mahalanobis") {
+    ## 协方差分解 S = U' U，使白化空间的欧氏距离等于马氏距离。
+    upper <- tryCatch(chol(stats::cov(x)), error = function(e) NULL)
+    if (is.null(upper) || rcond(upper) < 1e-8) stop("协方差阵奇异或接近奇异，去掉冗余指标或改选欧氏距离。")
+    x <- t(backsolve(upper, t(scale(x, scale = FALSE)), transpose = TRUE))
+    dimnames(x) <- list(rownames(df), paste0("白化坐标", seq_len(ncol(x))))
+    d <- stats::dist(x)
+    note <- "用样本协方差阵白化，已对平方马氏距离开方。合并和平方和分解使用白化坐标。"
+  } else {
+    if (standardize && any(sd_x == 0)) stop("常数列无法标准化，请移除 ", .cl_text(names(sd_x)[sd_x == 0]), "。")
+    if (distance == "minkowski" && (!is.finite(power) || power < 1)) stop("明氏距离的阶数应至少为 1。")
+    if (standardize) x <- scale(x)
+    d <- if (need_pairs) stats::dist(x, method = distance, p = power)
+    note <- if (standardize) "各列减去样本均值再除以样本标准差。" else "沿用原始尺度，数值跨度大的指标可能主导分组。"
+    if (distance == "minkowski") note <- paste0(note, "明氏距离阶数为 ", power, "。")
+  }
+  list(x = x, d = d, note = note)
+}
+
+.cl_contingency <- function(df, method) {
+  s <- diag(ncol(df))
+  for (i in seq_len(ncol(df) - 1L)) {
+    for (j in seq.int(i + 1L, ncol(df))) {
+      counts <- table(factor(df[[i]]), factor(df[[j]]))
+      n <- sum(counts)
+      expected <- outer(rowSums(counts), colSums(counts)) / n
+      chi2 <- sum((counts - expected)^2 / expected)
+      denom <- switch(method, contingency = n + chi2,
+                      cramer = n * min(dim(counts) - 1L), cramer_slide = n * max(dim(counts) - 1L))
+      s[i, j] <- s[j, i] <- sqrt(chi2 / denom)
+    }
+  }
+  s
+}
+
+.cl_similarity_matrix <- function(df, similarity) {
+  constant <- vapply(df, function(x) length(unique(x)) < 2L, logical(1))
+  if (any(constant) && similarity != "cosine") stop("请先移除常数列 ", .cl_text(names(df)[constant]), "。")
+  if (similarity %in% c("contingency", "cramer", "cramer_slide")) {
+    return(.cl_contingency(df, similarity))
+  }
+  if (similarity %in% c("phi", "tetra")) {
+    x <- .cl_binary(df)
+    if (similarity == "phi") return(stats::cor(x))
+    ## (+1/-1) 编码内积是同号数与异号数之差。此近似与一般四分相关极大似然估计有别。
+    return(sin(pi / 2 * crossprod(2 * x - 1) / nrow(x)))
+  }
+  if (similarity %in% c("spearman", "kendall")) {
+    for (j in seq_along(df)) if (is.ordered(df[[j]])) df[[j]] <- as.integer(df[[j]])
+  }
+  x <- .cl_numeric(df)
+  if (similarity == "cosine") {
+    if (any(colSums(x^2) == 0)) stop("全零向量无法计算夹角余弦。")
+    return(stats::cov2cor(crossprod(x)))
+  }
+  stats::cor(x, method = similarity)
+}
+
+.cl_r_data <- function(df, target, similarity, transform, id) {
+  if (ncol(df) < 2L) stop("R 型聚类至少需要两个变量。")
+  if (target == "corr") {
+    s <- .cl_numeric(df)
+    if (nrow(s) != ncol(s)) stop("相关阵须为方阵。行名称列作为 ID，其余列全选。")
+    if (!is.null(id)) {
+      if (anyDuplicated(id) || !setequal(id, names(df))) stop("相关阵的 ID 必须与列名一一对应。")
+      s <- s[match(names(df), id), , drop = FALSE]
+    }
+    if (max(abs(s - t(s))) > 1e-7 || max(abs(diag(s) - 1)) > 1e-7 || max(abs(s)) > 1 + 1e-7) {
+      stop("相关阵应对称，对角线均为 1，元素均在 −1 至 1 内。")
+    }
+    note <- ""
+    if (min(eigen(s, symmetric = TRUE, only.values = TRUE)$values) < -1e-6) {
+      note <- paste0(note, "该阵有负特征值，以下只将其作为相似系数矩阵使用。")
+    }
+  } else {
+    s <- .cl_similarity_matrix(df, similarity)
+    note <- switch(similarity,
+      cramer_slide = "用课件第 11 页的 max 分母。标准 Cramér V 用 min，两者在非方形列联表上有别。",
+      cramer = "标准 Cramér V 取行、列自由度中的较小者，反映关联强弱。",
+      contingency = "系数的上界与列联表维数有关，跨表比较时宜考察 Cramér V。",
+      tetra = "按课件的同号与异号频数正弦近似，潜在正态变量对半分组时最有依据。",
+      cosine = "比较未中心化的向量方向，平移原点可能改变归类。",
+      "按完整行估计变量间相似程度。")
+  }
+  dimnames(s) <- list(names(df), names(df))
+  s[] <- pmin(1, pmax(-1, s))
+  diag(s) <- 1
+  dissimilarity <- switch(transform, abs = 1 - abs(s), signed = 1 - s,
+                           sine = sqrt(1 - s^2), squared = 1 - s^2)
+  if (any(s < 0)) {
+    direction <- if (transform == "signed") "负相关按方向相反处理。" else "强负相关与强正相关的指标都可能归入同一类。"
+    note <- paste0(note, direction)
+  }
+  list(s = s, d = stats::as.dist(dissimilarity), note = note)
+}
+
+.cl_prepare <- function(data, vars, id_col, target, distance, standardize, power,
+                        similarity, transform, need_pairs) {
+  if (!length(vars) || anyDuplicated(vars) || !all(c(vars, id_col) %in% names(data))) stop("请选择不重复的有效指标。")
+  if (length(id_col) && id_col %in% vars) stop("请将 ID 从聚类指标中移除。")
+  df <- as.data.frame(data, check.names = FALSE)[, vars, drop = FALSE]
+  rows <- which(stats::complete.cases(df))
+  if (length(rows) < 2L) stop("完整观测少于两行，请检查缺失值。")
+  if (target == "corr" && length(rows) != nrow(data)) stop("相关阵有缺失值，请补全。")
+  df <- df[rows, , drop = FALSE]
+  id <- if (length(id_col)) as.character(data[[id_col]][rows])
+  if (target == "Q") {
+    labels <- if (is.null(id)) rownames(df) else id
+    blank <- is.na(labels) | !nzchar(labels)
+    labels[blank] <- paste0("行", rows[blank])
+    labels <- make.unique(labels)
+    rownames(df) <- labels
+    z <- .cl_q_data(df, distance, standardize, power, need_pairs)
+    z$metric <- .cl_distance[[distance]]
+    z$euclidean <- distance %in% c("euclidean", "mahalanobis")
+  } else {
+    labels <- vars
+    z <- .cl_r_data(df, target, similarity, transform, id)
+    coeff <- if (target == "corr") "给定相关系数" else .cl_similarity[[similarity]]
+    z$metric <- paste0(coeff, "，以 c 表示相似系数，距离取 ", .cl_transforms[[transform]])
+    z$euclidean <- FALSE
+  }
+  if (!is.null(z$d)) {
+    if (!all(is.finite(z$d))) stop("距离出现非有限值，请检查变量范围与编码。")
+    attr(z$d, "Labels") <- labels
+  }
+  c(z, list(raw = df, rows = rows, labels = labels, target = target, dropped = nrow(data) - length(rows)))
+}
+
+## 复算题只取指定两行。dist 按下三角逐列压缩存储，大样本无需还原完整方阵。
+.cl_pair <- function(z, pair_rows, distance, power) {
+  ix <- if (length(pair_rows)) .cl_row_numbers(pair_rows, z$rows, "复算距离时，") else 1:2
+  if (length(ix) != 2L) stop("请指定两个不同行号复算距离。")
+  left <- min(ix)
+  right <- max(ix)
+  pos <- length(z$rows) * (left - 1) - left * (left - 1) / 2 + right - left
+  d <- if (is.null(z$d)) as.numeric(stats::dist(z$x[ix, , drop = FALSE])) else as.numeric(z$d[pos])
+  summary <- data.frame(样品一 = z$labels[ix[1]], 样品二 = z$labels[ix[2]], 度量 = z$metric, 距离 = d)
+  if (z$euclidean) summary$距离平方 <- d^2
+  if (is.null(z$x)) {
+    value <- function(x) as.character(x[ix])
+    pair <- vapply(z$raw, value, character(2))
+    if (distance == "binary") pair <- .cl_binary(z$raw)[ix, , drop = FALSE]
+    detail <- data.frame(指标 = names(z$raw), 样品一 = pair[1, ], 样品二 = pair[2, ], row.names = NULL)
+    if (distance != "gower") {
+      detail$相同 <- pair[1, ] == pair[2, ]
+      detail$计入分母 <- if (distance == "binary") pair[1, ] != 0 | pair[2, ] != 0 else TRUE
+      summary$配合数 <- sum(detail$相同 & detail$计入分母)
+      summary$计入分母 <- sum(detail$计入分母)
+      summary$相似比例 <- 1 - d
+    }
+  } else {
+    a <- z$x[ix[1], ]
+    b <- z$x[ix[2], ]
+    detail <- data.frame(指标或坐标 = colnames(z$x), 样品一 = a, 样品二 = b,
+                         绝对差 = abs(a - b), 差平方 = (a - b)^2, row.names = NULL)
+    if (distance == "minkowski") detail$绝对差的幂 <- abs(a - b)^power
+    if (distance %in% c("canberra", "canberra_mean")) detail$相对差 <- abs(a - b) / (a + b)
+  }
+  list(指定样品距离 = summary, 逐项复算 = detail)
+}
+
+## 算法及方法对照 -----------------------------------------------------------
+.cl_tree <- function(d, method, beta) {
+  if (method == "flexible") {
+    if (!is.finite(beta) || beta >= 1) stop("可变类平均法的 β 须小于 1。")
+    return(stats::as.hclust(cluster::agnes(d, method = "gaverage", par.method = beta)))
+  }
+  if (method %in% c("centroid_geom", "median", "average_rms")) {
+    base <- switch(method, centroid_geom = "centroid", median = "median", average_rms = "average")
+    fit <- stats::hclust(d^2, method = base)
+    fit$height <- sqrt(pmax(0, fit$height))
+    return(fit)
+  }
+  stats::hclust(d, method = method)
+}
+
+## 复原逐步合并。每次只更新新类中心，避免对每个 k 重复遍历所有观测。
+.cl_merges <- function(tree, z) {
+  n <- length(z$labels)
+  size <- c(rep(1, n), numeric(n - 1L))
+  keys <- c(z$labels, paste0("第", seq_len(n - 1L), "步所得类"))
+  index <- ifelse(tree$merge < 0L, -tree$merge, n + tree$merge)
+  left <- index[, 1]
+  right <- index[, 2]
+  if (z$euclidean) {
+    centers <- rbind(z$x, matrix(0, n - 1L, ncol(z$x)))
+    delta <- numeric(n - 1L)
+  }
+  for (i in seq_len(n - 1L)) {
+    a <- left[i]
+    b <- right[i]
+    size[n + i] <- size[a] + size[b]
+    if (!z$euclidean) next
+    delta[i] <- size[a] * size[b] / size[n + i] * sum((centers[a, ] - centers[b, ])^2)
+    centers[n + i, ] <- (size[a] * centers[a, ] + size[b] * centers[b, ]) / size[n + i]
+  }
+  tbl <- data.frame(步骤 = seq_len(n - 1L), 左类 = keys[left], 右类 = keys[right],
+                    左类数目 = size[left], 右类数目 = size[right], 高度 = tree$height,
+                    高度增量 = c(NA_real_, diff(tree$height)), 剩余类数 = (n - 1L):1L)
+  if (z$euclidean) tbl$类内平方和增量 <- delta
+  tbl
+}
+
+.cl_ss <- function(merges) {
+  if (is.null(merges$类内平方和增量)) return(NULL)
+  n <- nrow(merges) + 1L
+  k <- n:1L
+  within <- c(0, cumsum(merges$类内平方和增量))
+  total <- within[n]
+  between <- total - within
+  ms <- ifelse(k < n, within / (n - k), NA_real_)
+  pseudo_f <- ifelse(k > 1 & ms > 0, between / (k - 1) / ms, NA_real_)
+  ## 按课堂 R 脚本，以本步增量除以当前全体类内均方。
+  pseudo_t2 <- ifelse(ms > 0, c(NA_real_, diff(within)) / ms, NA_real_)
+  data.frame(类数 = k, SSW = within, SSB = between, R2 = if (total > 0) between / total else NA_real_,
+             pseudoF = pseudo_f, pseudoT2 = pseudo_t2)
+}
+
+.cl_centers <- function(x, group) {
+  sizes <- tabulate(group)
+  sweep(rowsum(x, group, reorder = TRUE), 1, sizes, "/")
+}
+
+.cl_manual_centers <- function(value, k, x) {
+  if (is.character(value) && length(value) == 1L) {
+    lines <- strsplit(trimws(value), "[\r\n;；]+")[[1L]]
+    fields <- strsplit(trimws(lines), "[,，[:space:]]+")
+    if (any(lengths(fields) != ncol(x))) stop("初始中心每行应有 ", ncol(x), " 个数。")
+    value <- matrix(suppressWarnings(as.numeric(unlist(fields))), ncol = ncol(x), byrow = TRUE)
+  }
+  if (!is.matrix(value) || !is.numeric(value) || nrow(value) != k || ncol(value) != ncol(x) ||
+      !all(is.finite(value))) stop("请按每行一个中心输入 K 行原尺度数值。")
+  colnames(value) <- colnames(x)
+  if (!is.null(attr(x, "scaled:center"))) {
+    value <- scale(value, center = attr(x, "scaled:center"), scale = attr(x, "scaled:scale"))
+  }
+  value
+}
+
+.cl_start <- function(z, k, init, seed_rows, init_col, data, radius, initial_centers) {
+  x <- z$x
+  if (init == "random") return(k)
+  if (init == "manual") return(.cl_manual_centers(initial_centers, k, x))
+  if (init == "rows") {
+    ix <- .cl_row_numbers(seed_rows, z$rows, "指定凝聚点时，")
+    if (length(ix) != k) stop("指定凝聚点的行数必须等于 K。")
+    return(x[ix, , drop = FALSE])
+  }
+  if (init == "group") {
+    if (!length(init_col) || !init_col %in% names(data)) stop("请选择给出预分组的列。")
+    if (init_col %in% colnames(x)) stop("预分组列须从分析指标中移除。")
+    g <- factor(data[[init_col]][z$rows])
+    if (anyNA(g) || nlevels(g) != k) stop("预分组列在有效样品中须无缺失且恰有 K 个组。")
+    return(.cl_centers(x, as.integer(g)))
+  }
+  if (init == "quantile") {
+    probs <- (seq_len(k) - 0.5) / k
+    return(apply(x, 2, stats::quantile, probs = probs, names = FALSE))
+  }
+  d <- if (is.null(z$d)) stats::dist(x) else z$d
+  if (init == "ward") return(.cl_centers(x, stats::cutree(stats::hclust(d, "ward.D2"), k)))
+  if (!is.finite(radius) || radius <= 0) stop("密度法的邻域半径须为正数。")
+  near <- as.matrix(d) <= radius
+  density <- rowSums(near)
+  chosen <- integer()
+  for (i in seq_len(k)) {
+    if (max(density) == 0) stop("该半径内无法分出 K 个凝聚点。请缩小半径或减小 K。")
+    pick <- which.max(density)
+    chosen <- c(chosen, pick)
+    density[near[pick, ]] <- 0
+  }
+  x[chosen, , drop = FALSE]
+}
+
+.cl_fit_km <- function(x, centers, seed, nstart, iter_max, algorithm) {
+  ## 不改变同一工作台中其他分析的伪随机数状态。
+  old_seed <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
+  on.exit({
+    if (!is.null(old_seed)) assign(".Random.seed", old_seed, envir = .GlobalEnv)
+    else if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) rm(".Random.seed", envir = .GlobalEnv)
+  })
+  set.seed(seed)
+  if (is.matrix(centers) && anyDuplicated(centers)) stop("初始中心重复，请更换初值或减小 K。")
+  fit <- stats::kmeans(x, centers = centers, iter.max = iter_max,
+                        nstart = if (is.matrix(centers)) 1L else nstart, algorithm = algorithm)
+  if (any(fit$size == 0)) stop("出现空类，请更换初始中心或减少 K。")
+  if (fit$iter > iter_max || isTRUE(fit$ifault != 0)) stop("K 均值未正常收敛，请调高迭代上限或更换初值。")
+  fit
+}
+
+.cl_squared <- function(x, centers) {
+  distances <- matrix(0, nrow(x), nrow(centers))
+  for (j in seq_len(nrow(centers))) {
+    distances[, j] <- rowSums(sweep(x, 2, centers[j, ], "-")^2)
+  }
+  colnames(distances) <- paste0("到中心", seq_len(nrow(centers)), "的平方距离")
+  distances
+}
+
+## 指定初值、按批更新时可逐轮核对课件第 24 页的手算过程。
+.cl_lloyd_steps <- function(x, centers, iter_max) {
+  steps <- list()
+  for (i in seq_len(iter_max)) {
+    sq <- .cl_squared(x, centers)
+    groups <- max.col(-sq, ties.method = "first")
+    steps[[i]] <- data.frame(轮次 = i, 对象 = rownames(x), sq, 归类 = groups, check.names = FALSE)
+    if (length(unique(groups)) < nrow(centers)) break
+    updated <- .cl_centers(x, groups)
+    if (isTRUE(all.equal(updated, centers, check.attributes = FALSE))) break
+    centers <- updated
+  }
+  do.call(rbind, steps)
+}
+
+.cl_silhouette <- function(group, d) {
+  if (is.null(d) || length(unique(group)) %in% c(1L, length(group))) return(rep(NA_real_, length(group)))
+  cluster::silhouette(as.integer(group), d)[, "sil_width"]
+}
+
+## 按样品对同类/异类关系比较划分，避免不同方法的标签编号干扰。
+.cl_ari <- function(a, b) {
+  both <- table(a, b)
+  common <- sum(choose(both, 2))
+  count_a <- sum(choose(rowSums(both), 2))
+  count_b <- sum(choose(colSums(both), 2))
+  expected <- count_a * count_b / choose(length(a), 2)
+  maximum <- (count_a + count_b) / 2
+  if (maximum == expected) return(1)
+  (common - expected) / (maximum - expected)
+}
+
+.cl_comparison <- function(groups, z, main) {
+  rows <- list()
+  for (method in names(groups)) {
+    g <- groups[[method]]
+    size <- tabulate(g)
+    sil <- .cl_silhouette(g, z$d)
+    rows[[method]] <- data.frame(
+      方法 = method, 各类例数 = paste(size, collapse = " / "),
+      单独成类 = .cl_text(z$labels[size[g] == 1L], 15),
+      平均轮廓系数 = mean(sil), 负轮廓数 = sum(sil < 0), 与主结果的调整兰德指数 = .cl_ari(main, g)
+    )
+    if (z$euclidean) {
+      means <- .cl_centers(z$x, g)
+      rows[[method]]$类内平方和 <- sum((z$x - means[g, , drop = FALSE])^2)
+    }
+  }
+  out <- do.call(rbind, rows)
+  rownames(out) <- NULL
+  out
+}
+
+.cl_k_grid <- function(z, km, max_k, seed, nstart, iter_max, algorithm) {
+  ## 指定初值只适用于本次 K。其他 K 以同一随机种子多起点拟合以供比较。
+  limit <- min(max_k, nrow(z$x) - 1L, nrow(unique(z$x)))
+  grid <- sort(unique(c(seq_len(limit), length(km$size))))
+  out <- data.frame(类数 = grid, 类内平方和 = NA_real_, 类间占比 = NA_real_,
+                    最小类例数 = NA_integer_, 平均轮廓系数 = NA_real_, 初值 = "随机")
+  for (j in seq_along(grid)) {
+    k <- grid[j]
+    if (k == length(km$size)) {
+      fit <- km
+      out$初值[j] <- "当前设置"
+    } else {
+      fit <- tryCatch(.cl_fit_km(z$x, k, seed, nstart, iter_max, algorithm), error = function(e) NULL)
+    }
+    if (is.null(fit)) {
+      out$初值[j] <- "拟合失败"
+      next
+    }
+    out$类内平方和[j] <- fit$tot.withinss
+    out$类间占比[j] <- fit$betweenss / fit$totss
+    out$最小类例数[j] <- min(fit$size)
+    out$平均轮廓系数[j] <- mean(.cl_silhouette(fit$cluster, z$d))
+  }
+  out$上一步下降量 <- c(NA_real_, -diff(out$类内平方和))
+  out
+}
+
+.cl_sensitivity <- function(z, km, omit, seed, nstart, iter_max, algorithm) {
+  skip <- .cl_row_numbers(omit, z$rows, "敏感性分析中，")
+  x <- z$x[-skip, , drop = FALSE]
+  k <- length(km$size)
+  if (nrow(x) <= k || nrow(unique(x)) < k) stop("暂去指定行后不同的样品过少，请减少剔除行数。")
+  fit <- .cl_fit_km(x, k, seed, nstart, iter_max, algorithm)
+  original <- km$cluster[-skip]
+  comp <- data.frame(原行号 = z$rows[-skip], 对象 = rownames(x), 全样本类别 = original, 暂去后类别 = fit$cluster)
+  tab <- table(原类别 = original, 新类别 = fit$cluster)
+  note <- sprintf("沿用全样本尺度，暂去%s后以随机多起点仍分 %d 类。其余样品两次划分的调整兰德指数为 %.3f，%s",
+                  .cl_text(z$labels[skip]), k, .cl_ari(original, fit$cluster),
+                  if (.cl_ari(original, fit$cluster) == 1) "成员组合未变。" else "部分样品重新分组。")
+  means <- .cl_centers(.cl_numeric(z$raw)[-skip, , drop = FALSE], fit$cluster)
+  list(members = comp, cross = .cl_matrix_table(as.matrix(tab), "原类别"),
+       means = .cl_matrix_table(means, "暂去后类别"), note = note)
+}
+
+## 成员解释与诊断 -----------------------------------------------------------
+.cl_profiles <- function(z, g) {
+  raw <- .cl_numeric(z$raw)
+  means <- .cl_centers(raw, g)
+  sds <- apply(raw, 2, stats::sd)
+  contrasts <- sweep(sweep(means, 2, colMeans(raw), "-"), 2, ifelse(sds > 0, sds, 1), "/")
+  stats <- data.frame(变量 = colnames(raw), 均值 = colMeans(raw), 标准差 = sds,
+                      最小值 = apply(raw, 2, min), 最大值 = apply(raw, 2, max), row.names = NULL)
+  centers <- .cl_centers(z$x, g)
+  size <- tabulate(g)
+  dist <- if (!z$euclidean) as.matrix(z$d)
+  by_group <- data.frame(类别 = seq_along(size), 例数 = size, means, check.names = FALSE)
+  names(by_group) <- make.unique(names(by_group))
+  report <- short <- character(length(size))
+  representatives <- character(length(size))
+  for (i in seq_along(size)) {
+    ix <- which(g == i)
+    varying <- which(sds > 0)
+    strongest <- utils::head(varying[order(abs(contrasts[i, varying]), decreasing = TRUE)], 3L)
+    if (!length(strongest)) {
+      representatives[i] <- z$labels[ix[1]]
+      report[i] <- sprintf("第 %d 类有 %d 例，所有指标均为常数，分组缺乏依据。", i, size[i])
+      next
+    }
+    terms <- sprintf("%s %.2f（%+.2f 个标准差）", colnames(raw)[strongest],
+                     means[i, strongest], contrasts[i, strongest])
+    members <- if (size[i] <= 10L) paste0("（", paste(z$labels[ix], collapse = "、"), "）") else ""
+    report[i] <- sprintf("第 %d 类有 %d 例%s，%s。", i, size[i], members, paste(terms, collapse = "、"))
+    tag <- if (length(g) <= 8L) members else if (size[i] == 1L) paste0("仅含", z$labels[ix], "，") else ""
+    lead <- utils::head(strongest, if (length(size) <= 2L) 2L else 1L)
+    lead <- lead[abs(contrasts[i, lead]) >= 1e-7]
+    direction <- if (!length(lead)) "各项均值均接近总体均值" else {
+      paste0(colnames(raw)[lead], ifelse(contrasts[i, lead] > 0, "偏高", "偏低"),
+             sprintf("（%.4g）", means[i, lead]), collapse = "、")
+    }
+    short[i] <- paste0("第 ", i, " 类", tag, direction)
+    if (z$euclidean) {
+      d2 <- rowSums(sweep(z$x[ix, , drop = FALSE], 2, centers[i, ], "-")^2)
+      representatives[i] <- z$labels[ix[which.min(d2)]]
+    } else {
+      representatives[i] <- z$labels[ix[which.min(rowSums(dist[ix, ix, drop = FALSE]))]]
+    }
+  }
+  delta <- NULL
+  if (z$euclidean && any(size == 1L) && any(size > 1L)) {
+    ## 固定其余成员，把孤立样品并入各候选类后重新计算该类中心。
+    groups <- which(size > 1L)
+    pieces <- list()
+    for (i in which(size == 1L)) {
+      increment <- .cl_squared(centers[i, , drop = FALSE], centers[groups, , drop = FALSE])
+      increment <- as.numeric(increment) * size[groups] / (size[groups] + 1)
+      pieces[[as.character(i)]] <- data.frame(单例 = z$labels[g == i], 拟并入类 = groups, 类内平方和增量 = increment)
+    }
+    delta <- do.call(rbind, pieces)
+    rownames(delta) <- NULL
+  }
+  by_group <- data.frame(by_group, 代表样品 = representatives, check.names = FALSE)
+  names(by_group) <- make.unique(names(by_group))
+  if (length(report) > 10) report <- c(report[1:10], "其余类别见各类原始均值表。")
+  if (!is.null(delta)) {
+    best <- delta[which.min(delta$类内平方和增量), ]
+    report <- c(report, sprintf("固定其余成员，只考察单例并入非单例类时，%s并入第 %d 类的代价最小，类内平方和将增加 %.3f。",
+                                best$单例, best$拟并入类, best$类内平方和增量))
+  }
+  list(tables = list(各类原始均值 = by_group, 各类分析尺度中心 = .cl_matrix_table(centers, "类别"),
+                     各指标概况 = stats, 单例并入代价 = delta),
+       short = short,
+       report = paste("各类的主要特征如下，括号内为类均值与全样本均值的标准化差值。", paste(report, collapse = "\n"), sep = "\n"))
+}
+
+.cl_representatives <- function(z, g) {
+  dist <- as.matrix(z$d)
+  groups <- split(seq_along(g), g)
+  report <- short <- character(length(groups))
+  pieces <- list()
+  for (i in seq_along(groups)) {
+    ix <- groups[[i]]
+    avg <- if (length(ix) == 1L) NA_real_ else rowSums(dist[ix, ix, drop = FALSE]) / (length(ix) - 1)
+    repr <- if (length(ix) == 1L) 1L else which.min(avg)
+    members <- z$labels[ix]
+    pieces[[i]] <- data.frame(类别 = i, 对象 = members, 类内平均距离 = avg, 代表候选 = seq_along(ix) == repr)
+    short[i] <- if (length(g) <= 8L || (z$target != "Q" && length(g) <= 18L)) {
+      paste0("第 ", i, " 类含", paste(members, collapse = "、"))
+    } else paste0("第 ", i, " 类以", members[repr], "为代表")
+    report[i] <- if (length(ix) == 1L) {
+      sprintf("第 %d 类仅含%s。", i, members)
+    } else {
+      sprintf("第 %d 类含%s，%s的类内平均距离最小（%.3f）。", i, .cl_text(members), members[repr], avg[repr])
+    }
+  }
+  tbl <- do.call(rbind, pieces)
+  rownames(tbl) <- NULL
+  if (z$target == "Q") {
+    desc <- list()
+    for (j in seq_along(z$raw)) {
+      by_class <- split(z$raw[[j]], g)
+      common <- function(x) {
+        if (is.numeric(x) && z$metric == .cl_distance[["gower"]]) return(sprintf("均值 %.3f", mean(x)))
+        freq <- sort(table(x), decreasing = TRUE)
+        paste0(names(freq)[1], "（", max(freq), "/", length(x), "）")
+      }
+      desc[[j]] <- data.frame(指标 = names(z$raw)[j], 类别 = seq_along(groups),
+                              均值或众数及频数 = vapply(by_class, common, character(1)))
+    }
+    profile <- do.call(rbind, desc)
+    rownames(profile) <- NULL
+  } else {
+    profile <- NULL
+    report <- c(report, "各类以类内平均距离最小的指标为代表候选，并列时列出首个。")
+  }
+  list(tables = list(代表候选 = tbl, 各类常见取值 = profile), short = short, report = paste(report, collapse = "\n"))
+}
+
+.cl_tree_note <- function(tree, merges, linkage, beta, k) {
+  method <- switch(linkage,
+    single = "两类间最近一对对象的距离决定合并顺序。",
+    complete = "按最远一对的距离合并，通常限制类内直径，边缘点也可能单独成类。",
+    average = "类间距离取两类所有对象对之间距离的算术平均值。",
+    average_rms = "先对两类的成对距离平方求平均再开方，对应第 16 页的平方距离定义。",
+    centroid = "采用课堂脚本直接输入距离的 centroid 递推，高度通常不等于两类几何重心的欧氏距离。",
+    centroid_geom = "以平方距离递推，再开方得到类重心间的欧氏距离。",
+    median = "将合并前的两个中心等权平均，忽略两类样本量的差别。",
+    flexible = sprintf("可变类平均法取 β = %.3f，β 为 0 时回到类平均递推。", beta),
+    ward.D2 = "每次选择使类内平方和增加最少的两类。直接输入欧氏距离，平方和增量等于合并高度的平方除以 2。")
+  first <- sprintf("最先合并%s与%s，高度为 %.4f。", merges$左类[1], merges$右类[1], merges$高度[1])
+  h <- tree$height
+  gap <- NULL
+  if (any(diff(h) < 0)) {
+    jump <- "合并高度出现逆序，本次按合并步数截取类别。"
+  } else if (length(h) < 2L || all(diff(h) == 0)) {
+    jump <- "相邻合并高度未出现明显跳跃。"
+  } else {
+    i <- which.max(diff(h))
+    suggested <- length(h) + 1L - i
+    gap <- sprintf("合并高度从 %.3f 升至 %.3f，最大跳跃前有 %d 类。", h[i], h[i + 1L], suggested)
+    jump <- sprintf("相邻高度的最大跳跃为 %.3f 到 %.3f，跳跃前有 %d 类，%s",
+                    h[i], h[i + 1L], suggested,
+                    if (k == suggested) "与本次类数一致。" else "与本次选定的类数不同。")
+    if (sum(diff(h) == max(diff(h))) > 1L) jump <- paste0(jump, "最大跳跃有并列，此处列出首次。")
+    if (k < length(h) + 1L && h[length(h) - k + 1L] == h[length(h) - k + 2L]) {
+      jump <- paste0(jump, "截断处高度并列，改变数据顺序可能改变归类。")
+    }
+  }
+  list(note = paste0("系统聚类采用", .cl_linkage[[linkage]], "，截取 ", k, " 类。", method, first, jump),
+       gap = if (is.null(gap)) jump else gap)
+}
+
+.cl_km_note <- function(km, grid, init, algorithm, seed, nstart, iter_max, seed_rows, init_col, radius) {
+  start <- switch(init,
+    random = sprintf("设随机种子 %d，尝试 %d 组随机初值，保留类内平方和最小的结果", seed, nstart),
+    manual = "采用题给原尺度中心，经与样品相同的预处理后作为初值",
+    rows = paste0("取第 ", .cl_text(seed_rows), " 行为初始凝聚点"),
+    group = paste0("取预分组列“", init_col, "”的各组均值为初始凝聚点"),
+    density = paste0("取半径 ", radius, " 邻域内样品多且彼此距离大于半径的点为初始中心"),
+    quantile = "各变量按等概率区间的中间分位数初始化",
+    ward = "采用 Ward 分组的均值初始化")
+  k <- length(km$size)
+  note <- sprintf("K 均值预设 K = %d，%s。采用 %s 算法，上限 %d 轮，实际迭代 %d 轮。总平方和 %.3f，类内平方和 %.3f，类间平方和 %.3f，占总平方和的 %.2f%%。",
+                  k, start, algorithm, iter_max, km$iter, km$totss, km$tot.withinss, km$betweenss, 100 * km$betweenss / km$totss)
+  before <- grid$上一步下降量[grid$类数 == k]
+  after <- grid$上一步下降量[grid$类数 == k + 1L]
+  if (length(after) && all(is.finite(c(before, after)))) {
+    change <- if (any(c(before, after) < 0)) "平方和未单调下降，部分初值可能收敛至局部最优。" else if (before > after) {
+      "再增加一类后，类内平方和的降幅减小。"
+    } else "此处未见下降转缓。"
+    note <- paste0(note, sprintf("从 %d 到 %d 类、再到 %d 类的类内平方和下降量分别为 %.3f、%.3f。%s",
+                                 k - 1L, k, k + 1L, before, after, change))
+  }
+  note
+}
+
+.cl_diagnose <- function(z, groups, main, comp, sil) {
+  sizes <- tabulate(main)
+  note <- sprintf("各类分别含 %s 个%s。", paste(sizes, collapse = "、"), if (z$target == "Q") "样品" else "指标")
+  if (length(groups) > 1L) {
+    ari <- comp$与主结果的调整兰德指数
+    same <- comp$方法[ari > 1 - 1e-9]
+    if (length(same) == length(groups)) {
+      note <- paste0(note, sprintf("本次 %d 种方法的成员组合一致。", length(groups)))
+    } else if (length(same) == 1L) {
+      note <- paste0(note, "其余方法均与主结果存在成员差异。")
+    } else {
+      note <- paste0(note, sprintf("比较的 %d 种方法中，另有 %d 种得到与主结果一致的分组。", length(groups), length(same) - 1L))
+    }
+    if (min(ari) < 1 - 1e-9) {
+      note <- paste0(note, sprintf("%s与主结果的调整兰德指数为 %.3f，部分结论依赖方法选择。", comp$方法[which.min(ari)], min(ari)))
+    }
+  }
+  if (any(sizes == 1L)) {
+    note <- paste0(note, .cl_text(z$labels[sizes[main] == 1L]), "单独成类。")
+  }
+  if (all(is.finite(sil))) {
+    note <- paste0(note, sprintf("平均轮廓系数为 %.3f。", mean(sil)))
+    if (any(sil < 0)) {
+      note <- paste0(note, sprintf("%d 个对象的轮廓系数为负，如%s，它们到邻类的平均距离比到本类更小。",
+                                  sum(sil < 0), .cl_text(z$labels[sil < 0], 3L)))
+    }
+    if (any(sizes == 1L)) note <- paste0(note, "单例轮廓按 0 计。")
+  } else if (is.null(z$d)) {
+    note <- paste0(note, "大样本 K 均值未生成两两距离，略去轮廓系数。")
+  } else {
+    note <- paste0(note, "每个对象各自成类，无法评价类内聚集程度。")
+  }
+  note
+}
+
+## 最短法可能在很小的合并高度下连接远端对象。由合并表直接找最大类的最后一次成类高度。
+.cl_chain_note <- function(hierarchy, diameter) {
+  tree <- hierarchy$trees[["single"]]
+  if (is.null(tree) || is.null(diameter)) return(NULL)
+  row <- diameter[diameter$方法 == .cl_linkage[["single"]], ]
+  if (row$例数 < 3L) return(NULL)
+  g <- hierarchy$groups[[.cl_linkage[["single"]]]]
+  n <- length(g)
+  before_cut <- seq_len(n - hierarchy$k)
+  merged_group <- integer(length(before_cut))
+  for (step in before_cut) {
+    node <- tree$merge[step, 1]
+    merged_group[step] <- if (node < 0) g[-node] else merged_group[node]
+  }
+  height <- max(tree$height[before_cut[merged_group == row$最大类编号]])
+  if (row$直径 <= height + 1e-8) return(NULL)
+  sprintf("最短距离法的最大类含 %d 个对象，在高度 %.3f 时已形成。类内最远的%s和%s相距 %.3f，可见局部的近邻关系能把相距较远的对象串联起来。",
+          row$例数, height, row$端点一, row$端点二, row$直径)
+}
+
+## 作图 -------------------------------------------------------------------
+.cl_tree_plot <- function(tree, method, k) {
+  n <- length(tree$order)
+  graphics::par(mar = c(1.5, 4, 3, 1))
+  graphics::plot(tree, hang = -1, main = .cl_linkage[[method]], xlab = "", ylab = "合并高度",
+                 sub = "", labels = if (n > 65L) FALSE else tree$labels, cex = min(1, 29 / n))
+  if (k < n && all(diff(tree$height) >= 0)) {
+    cut <- tree$height[c(n - k, n - k + 1L)]
+    if (diff(cut) > 0) graphics::abline(h = mean(cut), lty = 2, col = .toolkit_palette$red)
+  }
+}
+
+.cl_scatter <- function(x, groups) {
+  if (ncol(x) == 2L) {
+    scores <- x
+    title <- "按分析尺度展示"
+  } else {
+    pc <- stats::prcomp(x, rank. = 2L)
+    scores <- pc$x[, 1:2, drop = FALSE]
+    title <- sprintf("前两主成分投影（累计 %.1f%%）", 100 * sum(pc$sdev[1:2]^2) / sum(pc$sdev^2))
+  }
+  palette <- rep(.cl_colors, length.out = max(groups))
+  symbols <- rep(c(16, 17, 15, 18, 8, 4), each = length(.cl_colors), length.out = max(groups))
+  graphics::par(mar = c(5, 5, 3, 1))
+  graphics::plot(scores, xlab = colnames(scores)[1], ylab = colnames(scores)[2], main = title,
+                 pch = symbols[groups], col = palette[groups], bty = "l", cex = 1.15)
+  if (nrow(x) <= 12L) graphics::text(scores, labels = rownames(scores), pos = 3, cex = .8, xpd = NA)
+  if (max(groups) <= 12L) {
+    graphics::legend("topright", legend = paste0("第 ", seq_along(palette), " 类"),
+                     col = palette, pch = symbols, bty = "n", ncol = ceiling(max(groups) / 4), cex = .82)
+  }
+}
+
+.cl_heatmap <- function(s, ord) {
+  s <- s[ord, ord, drop = FALSE]
+  n <- nrow(s)
+  graphics::par(mar = c(7, 7, 3, 1))
+  pal <- grDevices::colorRampPalette(c("#B34E11", "#FFFFFF", "#17547E"))(101L)
+  graphics::image(seq_len(n), seq_len(n), s[, n:1L, drop = FALSE], col = pal, zlim = c(-1, 1),
+                  axes = FALSE, xlab = "", ylab = "", main = "相似系数（橙 −1，白 0，蓝 +1）")
+  if (n <= 50) {
+    graphics::axis(1, at = seq_len(n), labels = colnames(s), las = 2, tick = FALSE, cex.axis = min(.9, 26 / n))
+    graphics::axis(2, at = seq_len(n), labels = rev(colnames(s)), las = 1, tick = FALSE, cex.axis = min(.9, 26 / n))
+  }
+}
+
+.cl_plots <- function(z, trees, main, grid) {
+  plots <- list()
+  for (key in names(trees)) {
+    draw <- local({
+      method <- key
+      function() .cl_tree_plot(trees[[method]], method, max(main))
+    })
+    plots[[paste0("谱系图 · ", .cl_linkage[[key]])]] <- exam_plot(draw)
+  }
+  if (!is.null(z$s)) {
+    draw <- function() .cl_heatmap(z$s, trees[[1]]$order)
+    plots$变量相似系数 <- exam_plot(draw, width = 7.5, height = 7)
+  }
+  if (!is.null(z$x) && ncol(z$x) > 1L && any(apply(z$x, 2, stats::sd) > 0)) {
+    plots$主结果分布 <- exam_plot(function() .cl_scatter(z$x, main))
+  }
+  if (!is.null(grid)) {
+    draw <- function() {
+      graphics::par(mar = c(4, 5, 3, 1))
+      graphics::plot(grid$类数, grid$类内平方和, type = "b", pch = 16, col = .toolkit_palette$blue,
+                     xlab = "类别数 K", ylab = "类内平方和", main = "K 均值的类数选择", bty = "l")
+      graphics::abline(v = max(main), lty = 2, col = .toolkit_palette$amber)
+    }
+    plots$肘部图 <- exam_plot(draw)
+  }
+  plots
+}
+
+.cl_tree_groups <- function(z, linkage, beta, compare, k, cut_height) {
+  if (!z$euclidean && !linkage %in% .cl_general) {
+    stop("所选联结方法需要欧氏几何，请改用欧氏距离、马氏距离或选类平均法等。")
+  }
+  methods <- linkage
+  if (compare) {
+    standard <- c("single", "complete", "average", if (z$euclidean) "ward.D2")
+    methods <- unique(c(linkage, standard))
+  }
+  trees <- list()
+  for (method in methods) trees[[method]] <- .cl_tree(z$d, method, beta)
+  tree <- trees[[1L]]
+  if (!is.null(cut_height)) {
+    if (!is.finite(cut_height) || any(diff(tree$height) < 0)) stop("高度无效或合并高度逆序，请改用固定类数。")
+    k <- length(unique(stats::cutree(tree, h = cut_height)))
+  }
+  if (k < 2L || k > length(z$labels)) stop("请设置可截得 2 至对象总数个类别的类数或高度。")
+  groups <- lapply(trees, stats::cutree, k = k)
+  names(groups) <- unname(.cl_linkage[methods])
+  merges <- .cl_merges(tree, z)
+  text <- .cl_tree_note(tree, merges, linkage, beta, k)
+  note <- text$note
+  if (!is.null(cut_height)) note <- paste0("在高度 ", cut_height, " 处截断。", note)
+  list(trees = trees, groups = groups, merges = merges, note = note, gap = text$gap, k = k)
+}
+
+.cl_diameter <- function(z, groups) {
+  if (is.null(z$d) || length(z$labels) > .cl_pair_limit) return(NULL)
+  dist <- as.matrix(z$d)
+  result <- list()
+  for (method in names(groups)) {
+    g <- groups[[method]]
+    ix <- which(g == which.max(tabulate(g)))
+    sub <- dist[ix, ix, drop = FALSE]
+    pair <- arrayInd(which.max(sub), dim(sub))
+    result[[method]] <- data.frame(方法 = method, 最大类编号 = g[ix[1]], 例数 = length(ix), 直径 = max(sub),
+                                   端点一 = z$labels[ix[pair[1]]], 端点二 = z$labels[ix[pair[2]]])
+  }
+  out <- do.call(rbind, result)
+  rownames(out) <- NULL
+  diag(dist) <- Inf
+  nearest <- max.col(-dist, ties.method = "first")
+  local <- data.frame(对象 = z$labels, 最近对象 = z$labels[nearest],
+                      最近距离 = dist[cbind(seq_along(nearest), nearest)])
+  list(diameter = out, nearest = local)
+}
+
+.cl_tables <- function(z, main, sil, hierarchy, km, grid, initial, trace, sensitivity, groups, comp) {
+  df <- data.frame(对象 = z$labels, 类别 = main, 轮廓系数 = sil, row.names = NULL)
+  if (z$target == "Q") df <- cbind(原行号 = z$rows, df)
+  if (!is.null(hierarchy)) df$系统类别 <- hierarchy$groups[[1L]]
+  if (!is.null(km)) {
+    df$K均值类别 <- km$cluster
+    df$距所属中心 <- sqrt(rowSums((z$x - km$centers[main, , drop = FALSE])^2))
+  }
+  tables <- list(分类结果 = df, 方法对照 = comp, K均值类数比较 = grid)
+  if (length(groups) > 1L) {
+    tables$各方法类别 <- data.frame(对象 = z$labels, groups, check.names = FALSE, row.names = NULL)
+  }
+  if (!is.null(hierarchy)) {
+    tables$逐步合并 <- hierarchy$merges
+    tables$系统聚类平方和分解 <- .cl_ss(hierarchy$merges)
+  }
+  if (!is.null(km)) {
+    tables$K均值各类损失 <- data.frame(类别 = seq_along(km$size), 例数 = km$size, 类内平方和 = km$withinss)
+    if (is.matrix(initial)) {
+      tab <- data.frame(中心 = seq_len(nrow(initial)), initial, check.names = FALSE)
+      names(tab) <- make.unique(names(tab))
+      tables$初始中心 <- tab
+    }
+    tables$按批修改过程 <- trace
+    tables$敏感性成员 <- sensitivity$members
+    tables$敏感性交叉表 <- sensitivity$cross
+    tables$敏感性原始均值 <- sensitivity$means
+  }
+  geometry <- .cl_diameter(z, groups)
+  tables$最大类直径 <- geometry$diameter
+  tables$最近邻 <- geometry$nearest
+  if (!is.null(z$x)) tables$分析坐标 <- .cl_matrix_table(z$x)
+  if (!is.null(z$s)) tables$相似系数 <- .cl_matrix_table(z$s, "指标")
+  if (!is.null(z$d) && length(z$labels) <= .cl_matrix_limit) tables$距离矩阵 <- .cl_matrix_table(as.matrix(z$d))
+  tables
+}
+
+# 纸笔短答直接使用主分析的中心、成员和合并记录。类数多时列出规模最大的几类。
+.cl_brief <- function(z, args, hierarchy, km, meta, profile, tables, sensitivity, zero_distance) {
+  q <- z$target == "Q"
+  if (q) {
+    scale <- if (!is.null(attr(z$x, "scaled:scale"))) "标准化后" else ""
+    metric <- if (args$distance == "minkowski") paste0(args$power, " 阶明氏距离") else z$metric
+    design <- sprintf("对 %d 个样品的 %d 项指标，%s按%s作 Q 型聚类。", meta$n, ncol(z$raw), scale, metric)
+  } else {
+    source <- if (z$target == "corr") "由题给相关阵" else paste0("根据 ", length(z$rows), " 例样品")
+    design <- sprintf("%s对 %d 项指标作 R 型聚类，采用%s。", source, meta$n, z$metric)
+  }
+  if (meta$dropped) design <- paste0(design, "另有 ", meta$dropped, " 例因缺失剔除。")
+  brief <- c(分析方法 = design)
+  if (zero_distance) {
+    return(c(brief, 聚类结果 = "所有对象之间的距离均为零，无法据此区分不同类别。"))
+  }
+  if (length(hierarchy)) {
+    rule <- if (args$linkage == "ward.D2") "Ward 法" else .cl_linkage[[args$linkage]]
+    where <- if (!is.null(args$cut_height)) paste0("在高度 ", args$cut_height, " 处") else ""
+    brief["系统聚类"] <- paste0("采用", if (rule == "Ward 法") " ", rule, "，", where, "截取 ", meta$k, " 类。", hierarchy$gap)
+  }
+  if (length(km)) {
+    start <- if (args$init == "random") paste0(args$nstart, " 组随机初值") else .cl_initial[[args$init]]
+    brief["K 均值"] <- sprintf("K 均值法取 %d 类，采用 %s。类内平方和为 %.3f，类间平方和占总平方和的 %.2f%%。",
+                             meta$k, start, km$tot.withinss, 100 * km$betweenss / km$totss)
+  }
+  comp <- tables$方法对照
+  size <- if (meta$k <= 8L) paste0("各类分别有 ", gsub(" / ", "、", meta$sizes, fixed = TRUE), if (q) " 例" else " 个指标") else {
+    paste0("共分 ", meta$k, " 类")
+  }
+  if (is.finite(meta$silhouette)) size <- paste0(size, sprintf("，平均轮廓系数 %.3f", meta$silhouette))
+  if (meta$strategy == "both") size <- paste0("按 K 均值分组，", size)
+  agreement <- ""
+  if (nrow(comp) > 1L) {
+    ari <- comp$与主结果的调整兰德指数
+    agreement <- if (all(ari > 1 - 1e-9)) "各方法的成员划分一致。" else {
+      sprintf("%s与主方法分组差异最大，调整兰德指数为 %.3f。", comp$方法[which.min(ari)], min(ari))
+    }
+  }
+  brief["聚类结果"] <- paste0(size, "。", agreement)
+  shown <- if (meta$k > 6L) utils::head(order(tabulate(tables$分类结果$类别), decreasing = TRUE), 3L) else seq_len(meta$k)
+  prefix <- if (meta$k > 6L) "规模最大的三类中，" else ""
+  brief["类别特征"] <- paste0(prefix, paste(profile$short[shown], collapse = "，"), "。")
+  if (length(sensitivity)) brief["敏感性分析"] <- sensitivity$note
+  brief
+}
+
+#' 对样品、变量或给定相关阵作聚类，返回 exam_res。
+#' data 为原始表，vars 为指标列名，id_col 不参与距离计算。target 取 Q、R、corr。
+#' strategy 可同时运行系统聚类和 K 均值，此时以 K 均值作主结果。
+#' seed_rows 与 sensitivity_rows 按输入表的行号指定，完整案例筛选不改变行号。
+#' nominal 给出 Gower 距离中按名义变量处理的列。pair_rows 可复算指定两行距离。
+#' init = "manual" 时 initial_centers 接收 K 行原尺度矩阵，列次序与 vars 相同。
+#' 已计算的完整距离对象保存在 models$distance。
+run_cluster <- function(data, vars, id_col = NULL, target = "Q", strategy = NULL, k = 2L,
+                        standardize = TRUE, distance = "euclidean", power = 3,
+                        similarity = "pearson", transform = "abs", linkage = NULL,
+                        beta = -.25, compare = TRUE, cut_height = NULL, max_k = 8L,
+                        seed = 2026L, nstart = 25L, iter_max = 100L, algorithm = "Hartigan-Wong",
+                        init = "random", seed_rows = NULL, init_col = NULL, radius = 1,
+                        sensitivity_rows = NULL, initial_centers = NULL, nominal = NULL,
+                        pair_rows = NULL) {
+  target <- match.arg(target, c("Q", "R", "corr"))
+  distance <- match.arg(distance, names(.cl_distance))
+  similarity <- match.arg(similarity, names(.cl_similarity))
+  transform <- match.arg(transform, names(.cl_transforms))
+  can_km <- target == "Q" && distance == "euclidean"
+  k <- .cl_int(k, "类别数", 2L)
+  if (is.null(strategy)) {
+    strategy <- if (can_km && is.null(cut_height) && nrow(data) > k) "both" else "hierarchy"
+  }
+  strategy <- match.arg(strategy, c("both", "hierarchy", "kmeans"))
+  if (!can_km && strategy != "hierarchy") stop("K 均值限于数值样品的欧氏距离，请改选系统聚类。")
+  if (!is.null(cut_height) && strategy != "hierarchy") stop("按高度截树请单选系统聚类。")
+  init <- match.arg(init, names(.cl_initial))
+  need_pairs <- strategy != "kmeans" || nrow(data) <= .cl_pair_limit || init %in% c("ward", "density")
+  if (length(nominal)) {
+    if (distance != "gower" || !all(nominal %in% vars)) stop("名义列只能从 Gower 聚类的分析指标中选择。")
+    data[nominal] <- lapply(data[nominal], factor)
+  }
+  z <- .cl_prepare(data, vars, id_col, target, distance, standardize, power, similarity, transform, need_pairs)
+  if (length(nominal)) z$note <- paste0(z$note, "已按名义变量处理", .cl_text(nominal), "。")
+  n <- length(z$labels)
+  if (is.null(linkage)) linkage <- if (z$euclidean) "ward.D2" else "average"
+  linkage <- match.arg(linkage, names(.cl_linkage))
+  args <- list(vars = vars, id_col = id_col, target = target, strategy = strategy, k = k)
+  if (target == "Q") {
+    args <- c(args, list(standardize = standardize, distance = distance))
+    if (distance == "minkowski") args$power <- power
+    args$nominal <- nominal
+    args$pair_rows <- pair_rows
+  } else args <- c(args, list(similarity = similarity, transform = transform))
+
+  hierarchy <- km <- initial <- trace <- grid <- sensitivity <- km_note <- NULL
+  groups <- list()
+  if (strategy != "kmeans") {
+    hierarchy <- .cl_tree_groups(z, linkage, beta, compare, k, cut_height)
+    k <- hierarchy$k
+    groups <- hierarchy$groups
+    args <- c(args, list(linkage = linkage, beta = beta, compare = compare, cut_height = cut_height))
+  }
+  if (strategy != "hierarchy") {
+    if (k >= n || k > nrow(unique(z$x))) stop("K 均值的类数须小于完整样品数，且不超过不同样品的个数。")
+    seed <- .cl_int(seed, "随机种子", 0L)
+    nstart <- .cl_int(nstart, "随机起点数")
+    iter_max <- .cl_int(iter_max, "迭代上限")
+    max_k <- .cl_int(max_k, "比较类数上限", 2L)
+    algorithm <- match.arg(algorithm, c("Hartigan-Wong", "MacQueen", "Lloyd", "Forgy"))
+    initial <- .cl_start(z, k, init, seed_rows, init_col, data, radius, initial_centers)
+    km <- .cl_fit_km(z$x, initial, seed, nstart, iter_max, algorithm)
+    groups[["K 均值"]] <- km$cluster
+    if (is.matrix(initial) && algorithm %in% c("Lloyd", "Forgy")) trace <- .cl_lloyd_steps(z$x, initial, iter_max)
+    grid <- .cl_k_grid(z, km, max_k, seed, nstart, iter_max, algorithm)
+    km_note <- .cl_km_note(km, grid, init, algorithm, seed, nstart, iter_max, seed_rows, init_col, radius)
+    if (length(sensitivity_rows)) sensitivity <- .cl_sensitivity(z, km, sensitivity_rows, seed, nstart, iter_max, algorithm)
+    args <- c(args, list(max_k = max_k, seed = seed, nstart = nstart, iter_max = iter_max,
+                         algorithm = algorithm, init = init))
+    if (init == "rows") args$seed_rows <- seed_rows
+    if (init == "manual") args$initial_centers <- initial_centers
+    if (init == "group") args$init_col <- init_col
+    if (init == "density") args$radius <- radius
+    args$sensitivity_rows <- sensitivity_rows
+  }
+
+  main <- if (is.null(km)) groups[[1L]] else km$cluster
+  sil <- .cl_silhouette(main, z$d)
+  comp <- .cl_comparison(groups, z, main)
+  profile <- if (!is.null(z$x)) .cl_profiles(z, main) else .cl_representatives(z, main)
+  tables <- .cl_tables(z, main, sil, hierarchy, km, grid, initial, trace, sensitivity, groups, comp)
+  tables <- append(tables, profile$tables, after = 2L)
+  if (target == "Q") tables <- c(tables, .cl_pair(z, pair_rows, distance, power))
+  plots <- .cl_plots(z, hierarchy$trees, main, grid)
+
+  title <- if (target == "Q") "Q 型样品聚类" else "R 型变量聚类"
+  sample <- if (target == "corr") "采用题给相关阵" else paste0("纳入 ", length(z$rows), " 例",
+    if (z$dropped) sprintf("，因指标缺失剔除 %d 例", z$dropped))
+  setup <- sprintf("%s，%s。按 %d 项指标（%s）计算%s。%s", title, sample, length(vars), .cl_text(vars), z$metric, z$note)
+  if (strategy == "both") setup <- paste0(setup, "以 K 均值的成员和类中心为主，系统聚类用于对照。")
+  zero_distance <- !is.null(z$d) && all(z$d == 0)
+  if (zero_distance) {
+    setup <- paste0(setup, "对象间距离全为零，本次分组仅取决于并列处理。")
+  }
+  guidance <- paste0("计算使用 R ",
+                     getRversion(), " 和 cluster ", utils::packageVersion("cluster"), "。")
+  report <- paste(c(setup, hierarchy$note, km_note, .cl_diagnose(z, groups, main, comp, sil),
+                    .cl_chain_note(hierarchy, tables$最大类直径), profile$report, sensitivity$note, guidance), collapse = "\n\n")
+  meta <- list(n = n, k = k, sizes = paste(tabulate(main), collapse = " / "), silhouette = mean(sil),
+               target = target, strategy = strategy, dropped = z$dropped)
+  meta$brief <- .cl_brief(z, args, hierarchy, km, meta, profile, tables, sensitivity, zero_distance)
+  models <- list(tree = hierarchy$trees[[1L]], trees = hierarchy$trees, kmeans = km, distance = z$d)
+  new_exam_res("cluster", title, mv_call_code("run_cluster", args), tables, plots, report, meta, models)
+}
+
+## Shiny 控件。自动模式随度量切换，避免误将变量相关距离送进 K 均值或 Ward。
+cluster_controls <- function(df, vars) {
+  choices <- function(x) stats::setNames(names(x), unname(x))
+  is_corr <- nrow(df) == length(vars) && length(vars) >= 2L &&
+    all(vapply(df[vars], is.numeric, logical(1))) && isTRUE(all(abs(diag(as.matrix(df[vars])) - 1) < 1e-7))
+  province <- all(c("地区", "每千人口入院人次", "床位周转次数") %in% names(df))
+  ear <- all(c("EC", "EK", "EZ", "EX", "ECX", "EI", "AI") %in% names(df))
+  use_scores <- length(attr(df, "exam_scores")) > 0L
+  default_k <- if (province || (is_corr && "总肩宽" %in% vars)) 4L else if (ear) 5L else 2L
+  allow_km <- "input.cluster_target == 'Q' && input.cluster_distance == 'euclidean'"
+  use_tree <- paste0("!(", allow_km, ") || input.cluster_strategy != 'kmeans'")
+  use_km <- paste0(allow_km, " && input.cluster_strategy != 'hierarchy'")
+  geometric <- "input.cluster_target == 'Q' && ['euclidean','mahalanobis'].includes(input.cluster_distance)"
+  shiny::tagList(
+    shiny::selectInput("cluster_target", "聚类对象与输入类型",
+                       c("Q 型 · 样品" = "Q", "R 型 · 由原始数据计算" = "R", "R 型 · 已有相关阵" = "corr"),
+                       selected = if (is_corr) "corr" else "Q"),
+    shiny::conditionalPanel("input.cluster_target == 'Q'",
+      shiny::selectInput("cluster_distance", "样品间距离", choices(.cl_distance)),
+      shiny::conditionalPanel("['euclidean','manhattan','maximum','minkowski'].includes(input.cluster_distance)",
+        shiny::checkboxInput("cluster_standardize", "按列作 Z 标准化", !use_scores),
+        if (use_scores) shiny::helpText("已选上一步得分。保留得分尺度会保留各轴的方差差异，重新标准化则给各轴相同的方差。")),
+      shiny::conditionalPanel("input.cluster_distance == 'minkowski'",
+        shiny::numericInput("cluster_power", "明氏距离阶数", 3, min = 1)),
+      shiny::conditionalPanel("['canberra','canberra_mean'].includes(input.cluster_distance)",
+        shiny::helpText("只用原始正值。求和对应 R，平均对应课件第 8 页。")),
+      shiny::conditionalPanel("['binary','matching','gower'].includes(input.cluster_distance)",
+        shiny::helpText("共同阴性无信息时用 Jaccard，均为名义变量时用配合距离。")),
+      shiny::conditionalPanel("input.cluster_distance == 'gower'",
+        shiny::selectizeInput("cluster_nominal", "数字编码的名义指标（按是否同类计距）", vars, multiple = TRUE)),
+      shiny::tags$details(
+        shiny::tags$summary("两样品距离复算"),
+        shiny::textInput("cluster_pair", "指定两个输入行号，默认前两个完整样品", placeholder = "如 1,2"))
+    ),
+    shiny::conditionalPanel("input.cluster_target == 'R'",
+      shiny::selectInput("cluster_similarity", "变量间相似系数 c", choices(.cl_similarity))),
+    shiny::conditionalPanel("input.cluster_target != 'Q'",
+      shiny::selectInput("cluster_transform", "相似系数转距离", choices(.cl_transforms)),
+      shiny::helpText("只有 1 − c 区分正负方向。提供相关阵时把行标签列放入 ID。")),
+    shiny::conditionalPanel(allow_km,
+      shiny::selectInput("cluster_strategy", "分析策略",
+                         c("系统聚类 + K 均值" = "both", "仅系统聚类" = "hierarchy", "仅 K 均值" = "kmeans"),
+                         selected = if (ear || nrow(df) > .cl_pair_limit) "kmeans" else if (nrow(df) <= 2) "hierarchy" else "both")),
+    shiny::numericInput("cluster_k", "类别数 K", default_k, min = 2, step = 1),
+    shiny::conditionalPanel(use_tree,
+      shiny::conditionalPanel(geometric,
+        shiny::selectInput("cluster_linkage", "类间距离", choices(.cl_linkage), selected = "ward.D2")),
+      shiny::conditionalPanel(paste0("!(", geometric, ")"),
+        shiny::selectInput("cluster_general", "类间距离", choices(.cl_linkage[.cl_general]), selected = "average")),
+      shiny::conditionalPanel("input.cluster_linkage == 'flexible' || input.cluster_general == 'flexible'",
+        shiny::numericInput("cluster_beta", "可变类平均参数 β", -.25, max = .99, step = .05)),
+      shiny::checkboxInput("cluster_compare", "对照最短、最长、类平均及适用时的 Ward 法", TRUE),
+      shiny::conditionalPanel(paste0("!(", use_km, ")"),
+        shiny::checkboxInput("cluster_by_height", "按主方法的高度切树，替代指定 K", FALSE),
+        shiny::conditionalPanel("input.cluster_by_height",
+          shiny::numericInput("cluster_height", "切树高度", 1.8, min = 0, step = .1)))
+    ),
+    shiny::conditionalPanel(use_km,
+      shiny::selectInput("cluster_init", "K 均值初始中心", choices(.cl_initial)),
+      shiny::conditionalPanel("input.cluster_init == 'rows'",
+        shiny::textInput("cluster_rows", "指定 K 个行号，逗号分隔", "1,4")),
+      shiny::conditionalPanel("input.cluster_init == 'manual'",
+        shiny::textAreaInput("cluster_centers", "原尺度初始中心，每行一个，逗号分隔", rows = 3),
+        shiny::helpText("列顺序同上方所选分析指标。勾选标准化后，输入的原尺度中心会同步换算。")),
+      shiny::conditionalPanel("input.cluster_init == 'group'",
+        shiny::selectInput("cluster_init_col", "预分组列（请从指标中移除）", c("请选择" = "", names(df)))),
+      shiny::conditionalPanel("input.cluster_init == 'density'",
+        shiny::numericInput("cluster_radius", "邻域半径（按分析尺度）", 1, min = 0, step = .1)),
+      shiny::selectInput("cluster_algorithm", "中心更新算法",
+                         c("Hartigan-Wong" = "Hartigan-Wong", "按批 Lloyd / Forgy" = "Lloyd", "逐个 MacQueen" = "MacQueen")),
+      shiny::conditionalPanel("input.cluster_init != 'random' && input.cluster_algorithm == 'Lloyd'",
+        shiny::helpText("给定初值并按批更新时，可查看每轮各样品到中心的平方距离及归属。")),
+      shiny::tags$details(
+        shiny::tags$summary("随机初值、肘部图与敏感性分析"),
+        shiny::numericInput("cluster_nstart", "随机起点数", if (province) 50L else 25L, min = 1, step = 1),
+        shiny::numericInput("cluster_seed", "随机种子", 2026, min = 0, step = 1),
+        shiny::numericInput("cluster_iter", "最大迭代次数", 100, min = 1, step = 1),
+        shiny::numericInput("cluster_max_k", "肘部图最大 K（不超过有效样品数减 1）", 8, min = 2, step = 1),
+        shiny::textInput("cluster_omit", "暂去行号后另作一次 K 均值（可空）", "",
+                         placeholder = if (province) paste0("西藏为第 ", match("西藏", df[["地区"]]), " 行") else "如 2,7"),
+        shiny::helpText("按当前输入表行号，保留原尺度。其他 K 与暂去样品后的拟合采用随机多起点。")
+      )
+    )
+  )
+}
+
+.cl_parse_rows <- function(text) {
+  if (!length(text) || !nzchar(trimws(text))) return(NULL)
+  values <- suppressWarnings(as.numeric(strsplit(trimws(text), "[,，[:space:]]+")[[1L]]))
+  if (any(!is.finite(values))) stop("行号请用逗号分隔。")
+  values
+}
+
+cluster_args <- function(input) {
+  target <- input$cluster_target
+  distance <- if (target == "Q") input$cluster_distance else "euclidean"
+  strategy <- if (target == "Q" && distance == "euclidean") input$cluster_strategy else "hierarchy"
+  args <- list(target = target, strategy = strategy, k = input$cluster_k)
+  if (target == "Q") {
+    args$distance <- distance
+    args$standardize <- isTRUE(input$cluster_standardize)
+    if (distance == "minkowski") args$power <- input$cluster_power
+    if (distance == "gower") args$nominal <- input$cluster_nominal
+    args$pair_rows <- .cl_parse_rows(input$cluster_pair)
+  } else {
+    if (target == "R") args$similarity <- input$cluster_similarity
+    args$transform <- input$cluster_transform
+  }
+  if (strategy != "kmeans") {
+    geo <- target == "Q" && distance %in% c("euclidean", "mahalanobis")
+    args$linkage <- if (geo) input$cluster_linkage else input$cluster_general
+    args$compare <- isTRUE(input$cluster_compare)
+    if (identical(args$linkage, "flexible")) args$beta <- input$cluster_beta
+    if (strategy == "hierarchy" && isTRUE(input$cluster_by_height)) args$cut_height <- input$cluster_height
+  }
+  if (strategy != "hierarchy") {
+    args$init <- input$cluster_init
+    if (identical(args$init, "rows")) args$seed_rows <- .cl_parse_rows(input$cluster_rows)
+    if (identical(args$init, "manual")) args$initial_centers <- input$cluster_centers
+    if (identical(args$init, "group")) args$init_col <- input$cluster_init_col
+    if (identical(args$init, "density")) args$radius <- input$cluster_radius
+    args$algorithm <- input$cluster_algorithm
+    args$nstart <- input$cluster_nstart
+    args$seed <- input$cluster_seed
+    args$iter_max <- input$cluster_iter
+    args$max_k <- input$cluster_max_k
+    args$sensitivity_rows <- .cl_parse_rows(input$cluster_omit)
+  }
+  args
+}

@@ -1,0 +1,38 @@
+Package: examToolkit
+Type: Package
+Title: Interactive Multivariate Analysis and Linear Regression Practice
+Version: 0.1.0
+Authors@R: person("Staronced", role = c("aut", "cre"),
+    email = "32416639+Staronced@users.noreply.github.com")
+Description: Runs a local Chinese-language Shiny workbench for multivariate
+    analysis and applied regression. Provides model diagnostics, plots,
+    short and detailed interpretations, and R code for individual analyses.
+    Includes synthetic datasets for practice.
+License: file LICENSE
+Encoding: UTF-8
+URL: https://github.com/Staronced/examToolkit
+BugReports: https://github.com/Staronced/examToolkit/issues
+Depends: R (>= 4.2.0)
+Imports:
+    bs4Dash (>= 2.3.0),
+    car,
+    cluster,
+    DT (>= 0.30),
+    emmeans,
+    graphics,
+    grDevices,
+    haven (>= 2.5.0),
+    htmltools,
+    lmtest,
+    MASS,
+    mvtnorm,
+    psych,
+    readxl,
+    sandwich,
+    shiny (>= 1.8.0),
+    shinyWidgets (>= 0.8.0),
+    stats,
+    tidyr,
+    tidyselect,
+    tools,
+    utils
