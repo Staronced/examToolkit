@@ -1,5 +1,3 @@
-# 每次提问最多执行四次，含模型一次提出的多个调用。
-.qa_max_calls <- 4L
 .qa_tool_labels <- c(describe_data = "查看变量与缺失", read_summary = "查阅统计表",
                      reanalyze = "重新计算")
 .qa_tool_instruction <- paste0(
@@ -13,8 +11,8 @@
 .qa_tool_reply <- function(message) {
   invalid <- list(error = "接口返回的工具请求不完整，请重试或关闭本地 R 工具。")
   calls <- message$tool_calls
-  if (!is.list(calls) || !is.null(names(calls)) || length(calls) > .qa_max_calls) return(invalid)
-  ids <- character()
+  if (!is.list(calls) || !is.null(names(calls)) || !length(calls)) return(invalid)
+  ids <- character(length(calls))
   for (i in seq_along(calls)) {
     call <- calls[[i]]
     if (!is.list(call) || !is.list(call[["function"]])) return(invalid)
@@ -22,12 +20,13 @@
     id <- .qa_text(call$id)
     name <- .qa_text(fun$name)
     args <- fun$arguments
-    if (!identical(call$type, "function") || !nzchar(id) || nchar(id) > 200L || id %in% ids ||
+    if (!identical(call$type, "function") || !nzchar(id) || nchar(id) > 200L ||
         !grepl("^[a-zA-Z0-9_-]{1,64}$", name) || !is.character(args) || length(args) != 1L ||
         is.na(args) || nchar(args, type = "bytes") > 8192L) return(invalid)
-    ids <- c(ids, id)
+    ids[i] <- id
     calls[[i]] <- list(id = id, type = "function", `function` = list(name = name, arguments = args))
   }
+  if (anyDuplicated(ids)) return(invalid)
   assistant <- list(role = "assistant", content = .qa_text(message$content), tool_calls = calls)
   if (nzchar(.qa_text(message$reasoning_content))) assistant$reasoning_content <- message$reasoning_content
   list(assistant = assistant)
@@ -155,12 +154,11 @@
         return(send(FALSE))
       }
       if (is.null(reply$assistant)) return(complete(reply))
-      calls <- reply$assistant$tool_calls
-      if (!with_tools || length(calls) + length(work) > .qa_max_calls) {
-        return(complete(list(error = "本轮工具请求过多，请分成几个问题再试。")))
+      if (!with_tools) {
+        return(complete(list(error = "已切换到普通问答，但接口仍返回工具请求。请检查模型设置。")))
       }
       messages[[length(messages) + 1L]] <<- reply$assistant
-      compute(calls)
+      compute(reply$assistant$tool_calls)
     }), error = function(e) NULL)
     if (is.null(current)) complete(list(error = "请求未能发出，请检查接口设置和网络。"))
   }
@@ -175,15 +173,17 @@
     current <<- tryCatch(execute(snapshot, calls, function(results) {
       if (cancelled) return()
       if (length(results) != length(calls)) return(complete(failed))
-      for (i in seq_along(calls)) {
-        call <- calls[[i]]
-        work[[length(work) + 1L]] <<- list(label = labels[i], args = call[["function"]]$arguments,
-                                          text = results[[i]])
-        messages[[length(messages) + 1L]] <<- list(role = "tool", tool_call_id = call$id,
-                                                  content = results[[i]])
-      }
-      progress("正在根据 R 结果整理答案…")
-      send(length(work) < .qa_max_calls)
+      # 每批结果按请求顺序一次追加，后续轮次继续提供同一组工具。
+      records <- lapply(seq_along(calls), function(i) {
+        list(label = labels[i], args = calls[[i]][["function"]]$arguments, text = results[[i]])
+      })
+      responses <- lapply(seq_along(calls), function(i) {
+        list(role = "tool", tool_call_id = calls[[i]]$id, content = results[[i]])
+      })
+      work <<- c(work, records)
+      messages <<- c(messages, responses)
+      progress(sprintf("已调用工具 %d 次，正在等待模型回复…", length(work)))
+      send()
     }), error = function(e) NULL)
     if (is.null(current)) complete(failed)
   }

@@ -59,7 +59,7 @@
           tags$h3("本地 R 工具"),
           checkboxInput(ns("use_tools"), "允许模型查表和重算", FALSE),
           p(class = "qa-hint", textOutput(ns("tool_scope"), inline = TRUE)),
-          p(class = "qa-hint", "每次都从原题设置开始，不改动主页面。模型会收到所需的变量名和统计汇总。一次提问最多调用 4 次工具，可能产生多次接口费用。"),
+          p(class = "qa-hint", "每次都从原题设置开始，不改动主页面。模型会收到所需的变量名和统计汇总。工具可连续调用，接口可能多次计费。点停止按钮可随时中断。"),
           tags$button(type = "button", class = "btn-soft", `data-qa` = "chat", "返回提问")),
         div(id = ns("threads"), class = "qa-view", hidden = "hidden",
           tags$h3("本次会话中的对话"), uiOutput(ns("choices")),

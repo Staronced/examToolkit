@@ -77,15 +77,34 @@ shiny::testServer(server, args = list(analysis = topic, post = fake_post, execut
   session$flushReact()
   stopifnot(isTRUE(thread()$turns[[2L]]$fallback), grepl("普通问答", output$answer$html))
 
-  session$setInputs(question = "测试调用上限", send = 4)
-  for (i in 1:4) {
-    record$done(tool_reply(lookup))
+  # 单批和累计调用都可以超过四次，每次续问都应保留工具定义和此前的结果。
+  session$setInputs(question = "依次查各指标，再重算", send = 4)
+  ids <- paste0("lookup-", seq_along(vars))
+  batch <- lapply(seq_along(vars), function(i) {
+    qa_call(ids[i], "describe_data", sprintf('{"columns":["%s"]}', vars[i]))
+  })
+  record$done(do.call(tool_reply, batch))
+  record$deliver()
+  results <- tail(record$messages, length(batch))
+  stopifnot(length(batch) > 4L, identical(vapply(results, function(x) x$tool_call_id, character(1)), ids))
+  for (i in seq_len(6L)) {
+    stopifnot(length(record$tools) == 3L, !is.null(pending()))
+    record$done(tool_reply(qa_call(paste0("table-", i), "read_summary", read_table[["function"]]$arguments)))
     record$deliver()
   }
-  stopifnot(is.null(record$tools))
   record$done(tool_reply(refit))
-  stopifnot(is.null(pending()), grepl("过多", status()))
-  session$setInputs(use_tools = FALSE, send = 5)
+  record$deliver()
+  session$flushReact()
+  total <- length(batch) + 7L
+  stopifnot(length(record$tools) == 3L, grepl(paste("已调用工具", total, "次"), output$status),
+            grepl("保留 2 个", tail(record$messages, 1L)[[1L]]$content))
+  record$done(list(answer = "已完成全部查询和重算。"))
+  session$flushReact()
+  turn <- thread()$turns[[3L]]
+  stopifnot(is.null(pending()), !nzchar(status()), !turn$fallback, length(turn$work) == total,
+            grepl("已完成全部查询和重算", output$answer$html))
+
+  session$setInputs(use_tools = FALSE, question = "只解读结果", send = 5)
   stopifnot(is.null(record$tools))
   record$done(tool_reply(lookup))
   stopifnot(is.null(pending()), grepl("没有开启", status()))
