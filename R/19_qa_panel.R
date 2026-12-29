@@ -9,7 +9,7 @@
     stop = "M6.5 6.5h11v11h-11Z",
     expand = "M4 9V5a1 1 0 0 1 1-1h4 M15 4h4a1 1 0 0 1 1 1v4 M20 15v4a1 1 0 0 1-1 1h-4 M9 20H5a1 1 0 0 1-1-1v-4",
     hide = "M5 12h14",
-    bubble = "M9 19H6l-4 3 1-6a8 8 0 0 1-1-4c0-5 4-9 10-9s10 4 10 9-5 8-10 8Z M7 11.5h.1 M12 11.5h.1 M17 11.5h.1",
+    bubble = "M12 3C6.5 3 2 6.8 2 11.5c0 2.1.9 4 2.4 5.5L3 21l5-1.7c1.2.5 2.6.7 4 .7 5.5 0 10-3.8 10-8.5S17.5 3 12 3Z M8 11.5h.1 M12 11.5h.1 M16 11.5h.1",
     save = "M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z",
     focus = "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M4 15v5h5 M8 10h8m-8 4h5",
     smaller = "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6 M7 10h6",
@@ -73,7 +73,8 @@
   })
   tagList(
     tags$button(id = ns("launch"), type = "button", `aria-expanded` = "false",
-                `aria-controls` = ns("panel"), .qa_icon("bubble"), span("本题问答")),
+                `aria-controls` = ns("panel"), `aria-label` = "本题问答", title = "本题问答",
+                .qa_icon("bubble")),
     tags$section(id = ns("panel"), class = "qa-panel", hidden = "hidden", `aria-label` = "本题问答",
       grips,
       div(class = "qa-heading",

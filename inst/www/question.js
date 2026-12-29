@@ -55,13 +55,18 @@ document.addEventListener('DOMContentLoaded', () => {
     fit();
     $(panel).trigger('shown');
   }
+  function markUnread(unread) {
+    launch.classList.toggle('qa-unread', unread);
+    launch.title = unread ? '查看新回答' : '本题问答';
+    launch.setAttribute('aria-label', launch.title);
+  }
   function open() {
     if (!panel.hidden) return;
     previousFocus = document.activeElement;
     panel.hidden = false;
     launch.hidden = true;
     launch.setAttribute('aria-expanded', 'true');
-    launch.querySelector('span').textContent = '本题问答';
+    markUnread(false);
     fit();
     $(panel).trigger('shown');
     if (view === 'chat') field.focus({ preventScroll: true });
@@ -157,7 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (name === 'answer' || name === 'new') hasAnswer = name === 'answer';
     showView(name === 'settings' ? name : 'chat');
     if (name === 'new' && !panel.hidden) field.focus({ preventScroll: true });
-    if (panel.hidden && hasAnswer) launch.querySelector('span').textContent = '查看回答';
+    if (panel.hidden && name === 'answer') markUnread(true);
   });
   $(document).on('shiny:value', e => {
     if (e.name === 'qa-status') requestAnimationFrame(fit);
