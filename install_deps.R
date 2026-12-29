@@ -11,7 +11,7 @@ local({
   .libPaths(c(normalizePath("rlib"), .libPaths()))
   pkgs <- c(
     ## Shiny 应用本体
-    "shiny", "bs4Dash", "shinyWidgets", "DT", "htmltools",
+    "shiny", "bs4Dash", "shinyWidgets", "DT", "htmltools", "curl", "jsonlite", "later",
     ## 原始数据导入（Excel、SPSS）
     "readxl", "haven",
     ## 多元分析与课堂结果核验

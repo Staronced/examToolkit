@@ -300,7 +300,9 @@ exam_ui <- function() dashboardPage(
   body = dashboardBody(
     tags$head(tags$link(rel = "icon", href = "data:,"),
               includeCSS(exam_resource("www", "exam.css")),
-              includeScript(exam_resource("www", "reading.js"))),
+              includeScript(exam_resource("www", "reading.js")),
+              includeScript(exam_resource("www", "question.js"))),
+    .qa_ui("qa"),
     fluidRow(
       ## ---------------- Left: settings panel ----------------
       column(
@@ -756,6 +758,12 @@ exam_server <- function(input, output, session) {
     req(up_to_date())
     res_store()
   })
+  .qa_server("qa", reactive({
+    module <- req(input$module)
+    if (up_to_date()) list(module = module, res = res_store(), time = run_time())
+    else list(module = module, res = NULL, time = NULL)
+  }))
+
   output$run_status_ui <- renderUI({
     if (!is.null(last_error())) return(div(class = "run-status stale", last_error()))
     if (is.null(res_store())) return(div(class = "run-status", "快捷运行  Ctrl / ⌘ + Enter"))
@@ -914,6 +922,7 @@ exam_server <- function(input, output, session) {
       .sel("table_choice", "查找统计表", setNames(fields, titles), selected = fields[1]),
       actionButton("table_prev", "上一张", class = "btn-soft"),
       actionButton("table_next", "下一张", class = "btn-soft"),
+      tags$button(id = "ask-table", type = "button", class = "btn btn-soft", "问这张表"),
       selectInput("table_digits", "有效数字", c(3, 4, 6, "原值" = 0), selected = 4, width = "88px"))
   })
   change_table <- function(delta) {

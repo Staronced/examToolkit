@@ -33,11 +33,12 @@
 
   function reveal(reader, target) {
     const bounds = target.getBoundingClientRect();
-    const top = one('.reading-status', reader).getBoundingClientRect().bottom;
-    const bottom = window.innerHeight - 32;
+    const popup = !reader.classList.contains('writing') && reader.closest('#qa-scroll');
+    const top = popup ? popup.getBoundingClientRect().top : one('.reading-status', reader).getBoundingClientRect().bottom;
+    const bottom = popup ? popup.getBoundingClientRect().bottom : window.innerHeight - 32;
     if (bounds.top < top || bounds.bottom > bottom) {
       const pane = reader.classList.contains('writing') ? reader : window;
-      pane.scrollBy(0, bounds.top - top - 18);
+      (popup || pane).scrollBy(0, bounds.top - top - 18);
     }
   }
 
@@ -71,10 +72,18 @@
     requestAnimationFrame(() => reveal(reader, currentRow(reader)));
   }
 
+  function setLabel(button, label) {
+    if (!one('svg', button)) button.textContent = label;
+    else {
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
+  }
+
   function focusMode(reader) {
     const writing = reader.classList.toggle('writing');
     document.body.classList.toggle('reading-only', writing);
-    one('[data-action=focus]', reader).textContent = writing ? '退出专注  Esc' : '专注书写';
+    setLabel(one('[data-action=focus]', reader), writing ? '退出专注  Esc' : '专注书写');
     if (writing) reader.scrollTop = 0;
     requestAnimationFrame(() => reveal(reader, currentRow(reader)));
   }
@@ -85,7 +94,7 @@
       el.contentEditable = on ? 'plaintext-only' : 'false';
       el.spellcheck = false;
     });
-    one('[data-action=edit]', reader).textContent = on ? '结束修改' : '修改文字';
+    setLabel(one('[data-action=edit]', reader), on ? '结束修改' : '修改文字');
     if (on) one('.answer-text', currentRow(reader)).focus();
   }
 
@@ -112,7 +121,7 @@
     serial += 1;
     copy.id = 'saved-' + serial;
     copy.classList.remove('writing');
-    one('[data-action=focus]', copy).textContent = '专注书写';
+    setLabel(one('[data-action=focus]', copy), '专注书写');
     edit(copy, false);
     position(copy);
     one('#saved-reader').prepend(copy);
@@ -122,8 +131,13 @@
     showSaved();
     if (auto) return;
     const button = one('[data-action=save]', reader);
-    button.textContent = '已暂存 ' + serial;
-    setTimeout(() => { button.textContent = '暂存本题'; }, 1800);
+    const labelBefore = reader.closest('#qa-answer') ? '暂存回答' : '暂存本题';
+    button.classList.add('just-saved');
+    setLabel(button, '已暂存 ' + serial);
+    setTimeout(() => {
+      button.classList.remove('just-saved');
+      setLabel(button, labelBefore);
+    }, 1800);
   }
 
   function removeSaved() {
@@ -142,8 +156,16 @@
   }
 
   function showPlace() {
-    const reader = all('.reader').find(el => el.getClientRects().length);
+    const reader = all('.result-col .reader').find(el => el.getClientRects().length);
     if (reader) reveal(reader, currentRow(reader));
+  }
+
+  function askAbout(reader) {
+    const quote = one('.answer-text', currentRow(reader)).textContent.trim();
+    if (reader.classList.contains('writing')) focusMode(reader);
+    document.dispatchEvent(new CustomEvent('exam:question', {
+      detail: '请结合这次分析解释下面这段话，并说明数字从哪里来。\n' + quote
+    }));
   }
 
   document.addEventListener('input', e => {
@@ -166,6 +188,10 @@
     if (action === 'remove') return removeSaved();
     const reader = e.target.closest('.reader');
     if (!reader) return;
+    if (reader.closest('#qa-panel') && !reader.classList.contains('editing')) {
+      reader.tabIndex = -1;
+      reader.focus({ preventScroll: true });
+    }
     const row = e.target.closest('.answer-row');
     if (!action && row) return goTo(reader, row, false);
     if (!action) return;
@@ -178,6 +204,11 @@
       focus: () => focusMode(reader),
       mode: () => switchView(reader, button),
       save: () => save(reader),
+      ask: () => askAbout(reader),
+      follow: () => {
+        if (reader.classList.contains('writing')) focusMode(reader);
+        one('#qa-question').focus({ preventScroll: true });
+      },
       augment: () => Shiny.setInputValue('open_augment', Date.now(), {priority: 'event'}),
       edit: () => edit(reader, !reader.classList.contains('editing')),
       reset: () => {
@@ -196,18 +227,26 @@
     if (e.isComposing || e.defaultPrevented) return;
     const focused = one('.reader.writing');
     if (e.key === 'Escape' && focused) {
+      e.preventDefault();
       focusMode(focused);
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !focused) {
       e.preventDefault();
-      one('#run_btn')?.click();
+      if (e.target.closest('#qa-panel')) {
+        if (e.target.id === 'qa-question' && one('#qa-send').offsetWidth && !e.repeat) {
+          // 先提交输入框的即时值，不等 Shiny 的键入延迟。
+          e.target.dispatchEvent(new Event('change', { bubbles: true }));
+          one('#qa-send').click();
+        }
+      } else one('#run_btn')?.click();
       return;
     }
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     if (e.target.closest('input, select, textarea, [contenteditable="plaintext-only"], .selectize-control, .dropdown-menu')) return;
     if (e.key === ' ' && e.target.closest('button, a, summary')) return;
-    const reader = focused || all('.reader').find(el => el.getClientRects().length);
+    const reader = focused || (e.target.closest('#qa-panel') ? one('#qa-answer .reader') :
+      all('.result-col .reader').find(el => el.getClientRects().length));
     if (!reader || !['ArrowDown', 'ArrowUp', ' '].includes(e.key)) return;
     e.preventDefault();
     if (e.key === ' ' && e.repeat) return;
@@ -276,6 +315,15 @@
         if (reader) position(reader);
         if (!one('.reader.writing')) document.body.classList.remove('reading-only');
       });
+      if (e.name === 'qa-answer') {
+        if (one('#qa-answer .writing')) document.body.classList.remove('reading-only');
+        requestAnimationFrame(() => {
+          const answer = one('#qa-answer .reader');
+          if (!answer) return;
+          position(answer);
+          one('#qa-scroll').scrollTop = 0;
+        });
+      }
       if (e.name === 'method_controls') {
         const scroll = one('.setting-scroll');
         if (scroll) scroll.scrollTop = 0;

@@ -19,6 +19,7 @@
 !/tests/
 /tests/*
 !/tests/package.R
+!/tests/qa.R
 !/templates/
 /templates/*
 !/templates/exam_runner.R
