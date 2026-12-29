@@ -4,7 +4,7 @@
 
 local({
   if (getRversion() < "4.2.0") stop("请先将 R 升至 4.2.0 或更高版本。", call. = FALSE)
-  version <- "0.2.2"
+  version <- "0.3.0"
   tag <- paste0("v", version)
   repo <- "Staronced/examToolkit"
   filename <- paste0("examToolkit_", version, ".tar.gz")
@@ -69,7 +69,7 @@ local({
     type <- if (.Platform$pkgType == "source") "source" else "both"
     missing <- pending()
     for (mirror in mirrors) {
-      if (!length(missing)) return(invisible(NULL))
+      if (!length(missing)) break
       locked <- intersect(missing, loadedNamespaces())
       if (length(locked)) stop("请先重启 R 再运行安装命令，以便更新 ", paste(locked, collapse = "、"), call. = FALSE)
       message("从 ", mirror, " 安装依赖包 ", paste(missing, collapse = "、"))
@@ -79,6 +79,16 @@ local({
     }
     if (length(missing)) {
       stop("下列依赖仍无法加载，请检查网络与 R 版本后重试：", paste(missing, collapse = "、"), call. = FALSE)
+    }
+
+    # 凭据库只供主动保存密钥时使用。缺少系统组件时，保留其他功能。
+    if (!requireNamespace("keyring", quietly = TRUE)) {
+      for (mirror in mirrors) {
+        tryCatch(utils::install.packages("keyring", lib = lib, repos = mirror, dependencies = NA, type = type),
+                 error = function(e) message(conditionMessage(e)))
+        if (requireNamespace("keyring", quietly = TRUE)) return(invisible(NULL))
+      }
+      message("未能安装 keyring。可以临时填写密钥，或使用环境变量。")
     }
   }
 

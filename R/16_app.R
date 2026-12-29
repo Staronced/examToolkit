@@ -302,7 +302,12 @@ exam_ui <- function() dashboardPage(
               includeCSS(exam_resource("www", "exam.css")),
               includeScript(exam_resource("www", "reading.js")),
               includeScript(exam_resource("www", "question.js"))),
-    .qa_ui("qa"),
+    htmltools::attachDependencies(.qa_ui("qa"), htmltools::htmlDependency(
+      name = "exam-markdown", version = "1.0.0",
+      src = c(file = normalizePath(exam_resource("www", "qa-markdown"))),
+      script = c("markdown-it.min.js", "katex.min.js", "texmath.js"),
+      stylesheet = "katex.min.css"
+    )),
     fluidRow(
       ## ---------------- Left: settings panel ----------------
       column(
@@ -742,6 +747,7 @@ exam_server <- function(input, output, session) {
   res_store <- reactiveVal(NULL)
   run_cfg <- reactiveVal(NULL)
   run_time <- reactiveVal(NULL)
+  run_snapshot <- reactiveVal(NULL)
   last_error <- reactiveVal(NULL)
   cfg_now <- reactive({
     m <- req(input$module)
@@ -760,7 +766,7 @@ exam_server <- function(input, output, session) {
   })
   .qa_server("qa", reactive({
     module <- req(input$module)
-    if (up_to_date()) list(module = module, res = res_store(), time = run_time())
+    if (up_to_date()) list(module = module, res = res_store(), time = run_time(), snapshot = run_snapshot())
     else list(module = module, res = NULL, time = NULL)
   }))
 
@@ -808,6 +814,8 @@ exam_server <- function(input, output, session) {
       if (!is.null(exclude_override)) snapshot$settings$hw2_exclude <- exclude_override
       res_store(out)
       run_cfg(snapshot)
+      # 问答复用本次实际传入分析函数的数据（含前序衍生列及排除处理）与参数。
+      run_snapshot(list(module = input$module, data = dataset, spec = spec))
       run_time(Sys.time())
       last_error(NULL)
       TRUE

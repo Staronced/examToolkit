@@ -14,6 +14,48 @@ document.addEventListener('DOMContentLoaded', () => {
   let manualHeight = false;
   let savedSize;
 
+  // 回答从纯文本开始。只解析 Markdown 和受限数学公式，不加载模型给出的图片。
+  let markdown;
+  function renderAnswer(node) {
+    if (node.dataset.rendered) return;
+    node.dataset.rendered = 'true';
+    try {
+      if (!markdown) {
+        markdown = window.markdownit({ html: false, breaks: true, linkify: false });
+        markdown.validateLink = url => /^https?:\/\//i.test(url);
+        markdown.renderer.rules.image = (tokens, i) => markdown.utils.escapeHtml(tokens[i].content);
+        markdown.renderer.rules.table_open = () => '<div class="qa-table"><table>';
+        markdown.renderer.rules.table_close = () => '</table></div>';
+        if (window.texmath && window.katex) {
+          markdown.use(window.texmath, {
+            engine: window.katex,
+            delimiters: ['brackets', 'dollars'],
+            katexOptions: { trust: false, maxExpand: 500, maxSize: 12, throwOnError: false }
+          });
+        }
+      }
+      node.innerHTML = markdown.render(node.textContent);
+      node.querySelectorAll('a').forEach(link => {
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+      });
+      node.classList.add('qa-rendered');
+    } catch {
+      // 解析不完整的回复时保留原文。
+    }
+  }
+  new MutationObserver(() => {
+    const answer = el('answer').querySelector('.qa-markdown:not([data-rendered])');
+    if (!answer) return;
+    renderAnswer(answer);
+    el('scroll').scrollTop = 0;
+  }).observe(el('answer'), { childList: true, subtree: true });
+  el('earlier').addEventListener('toggle', e => {
+    if (!e.target.open) return;
+    const answer = e.target.querySelector('.qa-markdown');
+    if (answer) renderAnswer(answer);
+  }, true);
+
   const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
   function place(x, y) {
     panel.style.left = clamp(x, margin, innerWidth - panel.offsetWidth - margin) + 'px';
@@ -154,9 +196,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 自定义地址改变时，不把原来输入的密钥带给新的服务。
   panel.querySelectorAll('input[type=password]').forEach(input => input.autocomplete = 'off');
-  el('base').addEventListener('input', () => {
-    el('custom_key').value = '';
-    el('custom_key').dispatchEvent(new Event('change', { bubbles: true }));
+  function clearKey(input) {
+    if (!input.value) return;
+    input.value = '';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  el('base').addEventListener('input', () => clearKey(el('custom_key')));
+  el('profile').addEventListener('change', () => {
+    panel.querySelectorAll('input[type=password]').forEach(clearKey);
+  });
+  el('use_tools').addEventListener('change', e => {
+    const button = panel.querySelector('[data-qa=tools]');
+    button.classList.toggle('qa-enabled', e.target.checked);
+    button.title = e.target.checked ? '本地 R 工具已开启' : '本地 R 工具';
   });
   Shiny.addCustomMessageHandler('qaView', name => {
     if (name === 'answer' || name === 'new') hasAnswer = name === 'answer';

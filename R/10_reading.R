@@ -72,35 +72,30 @@ answer_reader <- function(res, time, metrics) {
                 augment = !is.null(res$meta$augmented))
 }
 
-# 模型回答与统计结果使用同一套逐段书写、字号、手改与暂存功能。
+# 主页面的卷面书写与暂存。
 reading_panel <- function(title, source, time, brief, modes, detail = NULL, extras = NULL,
-                          metrics = NULL, augment = FALSE, qa = FALSE) {
-  control <- function(action, label, title = label, ...) {
-    if (!qa) return(reader_button(action, label, title, ...))
-    glyph <- if (action == "next") "next_step" else action
-    reader_button(action, .qa_icon(glyph), title, `aria-label` = label, ...)
-  }
-  heading <- paste(c(title, source, if (!qa) format(time, "%H:%M:%S")), collapse = " · ")
+                          metrics = NULL, augment = FALSE) {
+  heading <- paste(title, source, format(time, "%H:%M:%S"), sep = " · ")
   tools <- shiny::div(class = "reading-tools",
-    control("smaller", "A−", "缩小字号"),
-    control("larger", "A+", "放大字号"),
-    control("focus", "专注书写", "隐藏设置，按 Esc 退出", class = "focus-button"))
+    reader_button("smaller", "A−", "缩小字号"),
+    reader_button("larger", "A+", "放大字号"),
+    reader_button("focus", "专注书写", "隐藏设置，按 Esc 退出", class = "focus-button"))
 
-  shiny::div(class = if (qa) "reader qa-reader" else "reader", `data-label` = heading,
+  shiny::div(class = "reader", `data-label` = heading,
     shiny::div(class = "reading-width",
       shiny::div(class = "reading-top",
         shiny::h2(title),
         shiny::div(class = "reading-actions",
-          if (!qa) control("ask", "问这段", "把当前段落带到本题问答，可编辑后发送"),
-          if (augment) control("augment", "接着分析"),
-          control("save", if (qa) "暂存回答" else "暂存本题", "保留本次答题内容和书写位置"),
+          reader_button("ask", "问这段", "把当前段落带到本题问答，可编辑后发送"),
+          if (augment) reader_button("augment", "接着分析"),
+          reader_button("save", "暂存本题", "保留本次答题内容和书写位置"),
           shiny::span(class = "saved-file", source))),
       if (length(metrics)) shiny::div(class = "metrics", lapply(metrics, function(k) {
         shiny::div(shiny::span(k$title), shiny::strong(k$value))
       })),
-      if (!qa) shiny::div(class = "reader-bar",
+      shiny::div(class = "reader-bar",
         shiny::div(class = "reading-tabs", lapply(seq_along(modes), function(i) {
-          control("mode", names(modes)[i], `data-view` = modes[i],
+          reader_button("mode", names(modes)[i], `data-view` = modes[i],
                         `aria-pressed` = if (i == 1L) "true" else "false")
         })),
         tools),
@@ -108,14 +103,12 @@ reading_panel <- function(title, source, time, brief, modes, detail = NULL, extr
         shiny::span(class = "reading-help", "点文字定位 · ↑ ↓ 换段 · 空格标记已写"),
         shiny::tags$select(class = "reading-jump", `aria-label` = "跳转到段落", title = "跳转到段落", hidden = "hidden"),
         shiny::span(class = "reading-position", sprintf("已写 0 / %d", length(brief))),
-        control("prev", "上一段"),
-        control("next", "下一段"),
-        if (qa) tools),
+        reader_button("prev", "上一段"),
+        reader_button("next", "下一段")),
       answer_section(brief, "brief"),
       if (length(detail)) answer_section(detail, "detail", TRUE),
       if (length(extras)) answer_section(extras, "extra", TRUE),
       shiny::div(class = "reading-end",
-        if (qa) control("follow", "继续追问"),
-        control("edit", "修改文字", "直接在对应段落里修改"),
-        control("reset", "重置进度", "取消本页的已写标记，保留文字"))))
+        reader_button("edit", "修改文字", "直接在对应段落里修改"),
+        reader_button("reset", "重置进度", "取消本页的已写标记，保留文字"))))
 }

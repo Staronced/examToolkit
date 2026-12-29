@@ -4,20 +4,13 @@
     new = "M5 12h14M12 5v14",
     threads = "M6 14H4a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2V7 M9 12a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v2l-4-2h-4a2 2 0 0 1-2-2Z",
     materials = "M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l5 5v2 M14 3v5h5 M8 9h2 M19.5 15.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M18.5 18.5l3.5 3.5",
+    tools = "M6 2.5h12a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Z M8 7h8 M8 12h.1 M12 12h.1 M16 12h.1 M8 16.5h.1 M12 16.5h.1 M16 16.5h.1",
     settings = "M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
     send = "M12 19V5m-7 7 7-7 7 7",
     stop = "M6.5 6.5h11v11h-11Z",
     expand = "M4 9V5a1 1 0 0 1 1-1h4 M15 4h4a1 1 0 0 1 1 1v4 M20 15v4a1 1 0 0 1-1 1h-4 M9 20H5a1 1 0 0 1-1-1v-4",
     hide = "M5 12h14",
-    bubble = "M12 3C6.5 3 2 6.8 2 11.5c0 2.1.9 4 2.4 5.5L3 21l5-1.7c1.2.5 2.6.7 4 .7 5.5 0 10-3.8 10-8.5S17.5 3 12 3Z M8 11.5h.1 M12 11.5h.1 M16 11.5h.1",
-    save = "M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z",
-    focus = "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M4 15v5h5 M8 10h8m-8 4h5",
-    smaller = "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6 M7 10h6",
-    larger = "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6 M7 10h6M10 7v6",
-    prev = "M6 15l6-6 6 6", next_step = "M6 9l6 6 6-6",
-    follow = "M10 6l-6 6 6 6 M5 12h9a6 6 0 0 1 6 6",
-    edit = "M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19Z M14 6l4 4",
-    reset = "M4 6v5h5 M4 11a8 8 0 1 1 1.5 6"
+    bubble = "M12 3C6.5 3 2 6.8 2 11.5c0 2.1.9 4 2.4 5.5L3 21l5-1.7c1.2.5 2.6.7 4 .7 5.5 0 10-3.8 10-8.5S17.5 3 12 3Z M8 11.5h.1 M12 11.5h.1 M16 11.5h.1"
   )
   htmltools::tag("svg", list(viewBox = "0 0 24 24", width = 20, height = 20,
     fill = if (name == "stop") "currentColor" else "none", stroke = "currentColor",
@@ -33,33 +26,6 @@
     .qa_endpoint(base)
     base
   }, error = function(e) "")
-}
-
-.qa_settings <- function(ns) {
-  base <- .qa_default_base()
-  providers <- .qa_providers
-  providers$custom$model <- Sys.getenv("EXAMTOOLKIT_MODEL")
-  configured <- vapply(providers, function(p) nzchar(Sys.getenv(p$env)), logical(1))
-  provider <- if (nzchar(base)) "custom" else if (configured["openai"] && !configured["deepseek"]) "openai" else "deepseek"
-  labels <- vapply(providers, function(p) p$name, character(1))
-  fields <- lapply(names(providers), function(id) {
-    service <- providers[[id]]
-    placeholder <- if (configured[id]) paste("留空使用", service$env) else "只在当前会话使用"
-    shiny::conditionalPanel(sprintf("input.provider === '%s'", id), ns = ns, class = "qa-fields",
-      if (id == "custom") shiny::textInput(ns("base"), "接口地址（Base URL）", value = base,
-        width = "100%", placeholder = "https://example.com/v1 或完整的 /chat/completions 地址"),
-      shiny::textInput(ns(paste0(id, "_model")), "模型名称", value = service$model,
-                       placeholder = "填写服务商提供的模型名", width = "100%"),
-      shiny::passwordInput(ns(paste0(id, "_key")), "API Key", placeholder = placeholder, width = "100%"))
-  })
-  div(id = ns("settings"), class = "qa-view", hidden = "hidden",
-    tags$h3("接口设置"),
-    div(class = "qa-config",
-        selectInput(ns("provider"), "服务", setNames(names(providers), labels),
-                    selected = provider, selectize = FALSE, width = "100%"),
-        fields),
-    p(class = "qa-hint", "密钥只用于所选服务，本机模型可留空。每次发送会附上本对话的全部问答和首问时的分析材料。"),
-    tags$button(type = "button", class = "btn-soft", `data-qa` = "chat", "返回提问"))
 }
 
 # 浮窗始终挂在同一个 Shiny 会话中，收起和拖动均不重新创建输入框。
@@ -89,6 +55,12 @@
           uiOutput(ns("answer")), uiOutput(ns("earlier")),
           shiny::conditionalPanel("!output.has_turns", ns = ns, uiOutput(ns("suggestions")))),
         .qa_settings(ns),
+        div(id = ns("tools"), class = "qa-view", hidden = "hidden",
+          tags$h3("本地 R 工具"),
+          checkboxInput(ns("use_tools"), "允许模型查表和重算", FALSE),
+          p(class = "qa-hint", textOutput(ns("tool_scope"), inline = TRUE)),
+          p(class = "qa-hint", "每次都从原题设置开始，不改动主页面。模型会收到所需的变量名和统计汇总。一次提问最多调用 4 次工具，可能产生多次接口费用。"),
+          tags$button(type = "button", class = "btn-soft", `data-qa` = "chat", "返回提问")),
         div(id = ns("threads"), class = "qa-view", hidden = "hidden",
           tags$h3("本次会话中的对话"), uiOutput(ns("choices")),
           shiny::conditionalPanel("output.has_turns", ns = ns,
@@ -107,6 +79,7 @@
           actionButton(ns("new"), .qa_icon("new"), class = "btn-soft", `aria-label` = "新对话", title = "按当前模块新建对话"),
           tool("threads", "切换或删除对话"),
           tool("materials", "附表与发送预览"),
+          tool("tools", "本地 R 工具"),
           tool("settings", "接口设置"),
           shiny::conditionalPanel("!output.busy", ns = ns,
             actionButton(ns("send"), .qa_icon("send"), title = "发送（Ctrl / ⌘ + Enter）",
@@ -127,17 +100,30 @@
     lapply(questions, function(q) tags$button(type = "button", class = "btn-soft qa-suggestion", q)))
 }
 
+.qa_work_ui <- function(turn) {
+  tagList(
+    if (isTRUE(turn$fallback)) p(class = "qa-hint", "接口未接受工具请求，本轮已改用普通问答。"),
+    if (length(turn$work)) tags$details(class = "qa-work",
+      tags$summary(paste0("本地 R · ", paste(unique(vapply(turn$work, function(x) x$label, character(1))), collapse = "、"))),
+      lapply(turn$work, function(item) {
+        tags$pre(paste(item$label, item$args, item$text, sep = "\n"))
+      })))
+}
+
+# Shiny 先转义整段文本。浏览器用本地 Markdown 和公式组件排版，保留换行和缩进。
+.qa_markdown <- function(turn) {
+  tagList(div(class = "qa-markdown", turn$answer), .qa_work_ui(turn))
+}
+
 .qa_answer <- function(turn) {
-  lines <- trimws(strsplit(turn$answer, "\n", fixed = TRUE)[[1]])
-  title <- if (nchar(turn$question) > 90L) paste0(substr(turn$question, 1L, 90L), "…") else turn$question
-  reading_panel(title, turn$model, turn$time, lines[nzchar(lines)], modes = "brief", qa = TRUE)
+  div(class = "qa-turn", div(class = "qa-prompt", turn$question), .qa_markdown(turn))
 }
 
 .qa_earlier <- function(turns) {
   if (length(turns) < 2L) return(NULL)
   div(class = "qa-earlier", tags$h3("此前的问答"),
       lapply(rev(head(turns, -1L)), function(turn) {
-        tags$details(tags$summary(turn$question), p(turn$answer))
+        tags$details(tags$summary(turn$question), .qa_markdown(turn))
       }))
 }
 
@@ -169,12 +155,21 @@
   .qa_table_text(current$res$tables[[table]], table, 6000L, attached = TRUE)
 }
 
-# 不缓存原始数据和模型。每条对话保存首次提问的模块、运行时间和实际发送的文字。
-.qa_server <- function(id, analysis, post = .qa_post) {
+# 首问锁定原题。工具只在本地读数据与参数，不持有拟合对象或页面输入。
+.qa_snapshot <- function(current) {
+  snapshot <- current$snapshot
+  if (is.null(snapshot) || is.null(current$res)) return(NULL)
+  snapshot$tables <- .qa_query_tables(current$res)
+  snapshot
+}
+
+.qa_server <- function(id, analysis, post = .qa_post, execute = .qa_execute) {
   shiny::moduleServer(id, function(input, output, session) {
+    profiles <- .qa_profile_server(input, output, session)
     threads <- reactiveVal(list())
     active <- reactiveVal("")
     status <- reactiveVal("")
+    progress <- reactiveVal("正在回答…")
     pending <- reactiveVal(NULL)
     serial <- 0L
     thread <- reactive(threads()[[active()]])
@@ -185,10 +180,10 @@
     })
 
     cancel <- function() {
-      stop_request <- shiny::isolate(pending())
-      if (!is.null(stop_request)) {
+      job <- shiny::isolate(pending())
+      if (!is.null(job)) {
         pending(NULL)
-        stop_request()
+        job$stop()
       }
     }
     session$onSessionEnded(cancel)
@@ -232,7 +227,15 @@
       title <- if (is.null(thread())) .qa_topic(analysis()) else thread()$title
       if (same_topic()) title else paste0("原题 · ", title)
     })
-    output$status <- renderText(if (!is.null(pending())) "正在回答…" else status())
+    has_snapshot <- reactive({
+      if (is.null(thread())) !is.null(analysis()$snapshot) else !is.null(thread()$snapshot)
+    })
+    output$tool_scope <- renderText({
+      if (has_snapshot()) return("可以查变量和缺失情况、读取汇总表，也可以换参数重算并比较不同方案。")
+      if (is.null(thread())) "请先运行分析，再发送第一个问题。没有结果时只回答方法和设置。"
+      else "这段对话开始时还没有分析结果。请运行分析，再点加号新建对话。"
+    })
+    output$status <- renderText(if (!is.null(pending())) progress() else status())
     outputOptions(output, "status", suspendWhenHidden = FALSE)
     output$suggestions <- renderUI(.qa_suggestions(analysis()))
     output$answer <- renderUI({
@@ -270,6 +273,9 @@
       if (is.null(materials())) return("请重新选择附表。")
       roles <- c(system = "答题要求", user = "提问", assistant = "回答")
       pieces <- vapply(messages(), function(m) paste(roles[m$role], m$content, sep = "\n"), character(1))
+      if (isTRUE(input$use_tools) && has_snapshot()) {
+        pieces <- c("已允许调用本地 R 工具。发送后可能追加变量信息、汇总表和重算结果。", pieces)
+      }
       paste(pieces, collapse = "\n\n")
     })
 
@@ -279,9 +285,7 @@
       if (!nzchar(question)) return(status("请输入问题，或点选推荐问题。"))
       if (nchar(question) > 4000L) return(status("问题请控制在 4000 字以内。"))
       if (is.null(materials())) return(status("请重新选择附表。"))
-      provider <- req(input$provider)
-      config <- tryCatch(.qa_config(provider, input$base, input[[paste0(provider, "_model")]],
-                                   input[[paste0(provider, "_key")]]), error = function(e) e)
+      config <- tryCatch(profiles$config(), error = function(e) e)
       if (inherits(config, "error")) {
         session$sendCustomMessage("qaView", "settings")
         return(status(conditionMessage(config)))
@@ -290,19 +294,25 @@
       item <- thread()
       if (is.null(item)) {
         item <- list(title = .qa_topic(current), module = current$module, time = current$time,
-                     endpoint = config$endpoint, turns = list())
+                     endpoint = config$endpoint, snapshot = .qa_snapshot(current), turns = list())
       }
       if (!identical(item$endpoint, config$endpoint)) {
         return(status("这段对话使用了其他接口。请切回原接口，或点「新对话」开始。"))
       }
       status("")
       request <- messages()
+      snapshot <- if (isTRUE(input$use_tools)) item$snapshot
+      progress("正在回答…")
+      job <- new.env(parent = emptyenv())
+      pending(job)
+      session$sendCustomMessage("qaView", "waiting")
       finish <- function(result) shiny::isolate({
-        if (session$isClosed() || !identical(pending(), stop_request)) return()
+        if (session$isClosed() || !identical(pending(), job)) return()
         pending(NULL)
         if (!is.null(result$error)) return(status(result$error))
         turn <- list(question = question, content = request[[length(request)]]$content,
-                     answer = result$answer, model = config$model, time = Sys.time())
+                     answer = result$answer, model = config$model, time = Sys.time(),
+                     work = result$work, fallback = result$fallback)
         if (!nzchar(active())) {
           serial <<- serial + 1L
           active(as.character(serial))
@@ -315,10 +325,9 @@
         updateSelectInput(session, "table", selected = "")
         session$sendCustomMessage("qaView", "answer")
       })
-      stop_request <- tryCatch(post(config, request, finish), error = function(e) NULL)
-      if (is.null(stop_request)) return(status("请求未能发出，请检查接口设置和网络。"))
-      pending(stop_request)
-      session$sendCustomMessage("qaView", "waiting")
+      job$stop <- tryCatch(.qa_ask(config, request, snapshot, finish, progress, post, execute),
+                           error = function(e) NULL)
+      if (is.null(job$stop)) finish(list(error = "请求未能发出，请检查接口设置和网络。"))
     })
   })
 }

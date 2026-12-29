@@ -33,12 +33,11 @@
 
   function reveal(reader, target) {
     const bounds = target.getBoundingClientRect();
-    const popup = !reader.classList.contains('writing') && reader.closest('#qa-scroll');
-    const top = popup ? popup.getBoundingClientRect().top : one('.reading-status', reader).getBoundingClientRect().bottom;
-    const bottom = popup ? popup.getBoundingClientRect().bottom : window.innerHeight - 32;
+    const top = one('.reading-status', reader).getBoundingClientRect().bottom;
+    const bottom = window.innerHeight - 32;
     if (bounds.top < top || bounds.bottom > bottom) {
       const pane = reader.classList.contains('writing') ? reader : window;
-      (popup || pane).scrollBy(0, bounds.top - top - 18);
+      pane.scrollBy(0, bounds.top - top - 18);
     }
   }
 
@@ -131,7 +130,7 @@
     showSaved();
     if (auto) return;
     const button = one('[data-action=save]', reader);
-    const labelBefore = reader.closest('#qa-answer') ? '暂存回答' : '暂存本题';
+    const labelBefore = '暂存本题';
     button.classList.add('just-saved');
     setLabel(button, '已暂存 ' + serial);
     setTimeout(() => {
@@ -188,10 +187,6 @@
     if (action === 'remove') return removeSaved();
     const reader = e.target.closest('.reader');
     if (!reader) return;
-    if (reader.closest('#qa-panel') && !reader.classList.contains('editing')) {
-      reader.tabIndex = -1;
-      reader.focus({ preventScroll: true });
-    }
     const row = e.target.closest('.answer-row');
     if (!action && row) return goTo(reader, row, false);
     if (!action) return;
@@ -205,10 +200,6 @@
       mode: () => switchView(reader, button),
       save: () => save(reader),
       ask: () => askAbout(reader),
-      follow: () => {
-        if (reader.classList.contains('writing')) focusMode(reader);
-        one('#qa-question').focus({ preventScroll: true });
-      },
       augment: () => Shiny.setInputValue('open_augment', Date.now(), {priority: 'event'}),
       edit: () => edit(reader, !reader.classList.contains('editing')),
       reset: () => {
@@ -245,8 +236,8 @@
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
     if (e.target.closest('input, select, textarea, [contenteditable="plaintext-only"], .selectize-control, .dropdown-menu')) return;
     if (e.key === ' ' && e.target.closest('button, a, summary')) return;
-    const reader = focused || (e.target.closest('#qa-panel') ? one('#qa-answer .reader') :
-      all('.result-col .reader').find(el => el.getClientRects().length));
+    if (e.target.closest('#qa-panel')) return;
+    const reader = focused || all('.result-col .reader').find(el => el.getClientRects().length);
     if (!reader || !['ArrowDown', 'ArrowUp', ' '].includes(e.key)) return;
     e.preventDefault();
     if (e.key === ' ' && e.repeat) return;
@@ -315,15 +306,6 @@
         if (reader) position(reader);
         if (!one('.reader.writing')) document.body.classList.remove('reading-only');
       });
-      if (e.name === 'qa-answer') {
-        if (one('#qa-answer .writing')) document.body.classList.remove('reading-only');
-        requestAnimationFrame(() => {
-          const answer = one('#qa-answer .reader');
-          if (!answer) return;
-          position(answer);
-          one('#qa-scroll').scrollTop = 0;
-        });
-      }
       if (e.name === 'method_controls') {
         const scroll = one('.setting-scroll');
         if (scroll) scroll.scrollTop = 0;

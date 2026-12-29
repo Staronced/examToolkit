@@ -1,7 +1,7 @@
 Package: examToolkit
 Type: Package
 Title: Interactive Multivariate Analysis and Linear Regression Practice
-Version: 0.2.2
+Version: 0.3.0
 Authors@R: person("Staronced", role = c("aut", "cre"),
     email = "32416639+Staronced@users.noreply.github.com")
 Description: Runs a local Chinese-language Shiny workbench for multivariate
@@ -16,6 +16,7 @@ BugReports: https://github.com/Staronced/examToolkit/issues
 Depends: R (>= 4.2.0)
 Imports:
     bs4Dash (>= 2.3.0),
+    callr (>= 3.7.0),
     car,
     cluster,
     curl (>= 5.0.0),
@@ -40,3 +41,5 @@ Imports:
     tidyselect,
     tools,
     utils
+Suggests:
+    keyring

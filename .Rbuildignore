@@ -1,3 +1,3 @@
 ^(?!(DESCRIPTION|NAMESPACE|LICENSE|R|inst|man|tests)(/|$)).+
-^tests/(?!(package|qa)[.]R$).+
+^tests/(?!(package|qa|qa_profiles|qa_analysis|qa_query|qa_tools)[.]R$).+
 [.]DS_Store$
