@@ -44,7 +44,9 @@ local({
   # DESCRIPTION 声明直接依赖及最低版本，install.packages 自动解析其余必需依赖。
   install_dependencies <- function(desc, lib) {
     fields <- intersect(c("Depends", "Imports", "LinkingTo"), names(desc))
-    specs <- trimws(strsplit(paste(desc[fields], collapse = ","), ",", fixed = TRUE)[[1L]])
+    # R CMD build 会重新折行，版本号与 >= 可能分属两行。
+    dependencies <- gsub("[[:space:]]+", " ", paste(desc[fields], collapse = ","))
+    specs <- trimws(strsplit(dependencies, ",", fixed = TRUE)[[1L]])
     minimum <- ifelse(grepl(">=", specs), sub("^.*>= *([0-9.-]+) *[)]$", "\\1", specs), "0")
     names(minimum) <- trimws(sub("[(].*$", "", specs))
     packages <- setdiff(names(minimum), "R")
