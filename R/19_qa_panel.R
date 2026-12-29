@@ -153,8 +153,7 @@
 
 .qa_topic <- function(current) {
   name <- names(exam_modules)[match(current$module, exam_modules)]
-  note <- if (is.null(current$res)) "题型提示" else format(current$time, "%H:%M:%S")
-  paste(name, note, sep = " · ")
+  if (is.null(current$res)) paste(name, "题型提示", sep = " · ") else name
 }
 
 # 尚未运行时可问方法和设置。运行后默认附摘要，后续只追加主动指定的表。

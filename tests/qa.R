@@ -51,6 +51,8 @@ shiny::testServer(server, args = list(analysis = topic, post = fake_post), {
   record$done(list(answer = "保留两个。"))
   session$flushReact()
   original <- active()
+  stopifnot(output$title == "主成分与主成分回归",
+            !grepl("模型回答|[0-9]{2}:[0-9]{2}:[0-9]{2}", output$answer$html))
   topic(list(module = "fa", res = NULL, time = NULL))
   session$flushReact()
   session$setInputs(question = "为什么？", send = 2)

@@ -80,7 +80,12 @@ reading_panel <- function(title, source, time, brief, modes, detail = NULL, extr
     glyph <- if (action == "next") "next_step" else action
     reader_button(action, .qa_icon(glyph), title, `aria-label` = label, ...)
   }
-  heading <- paste(title, source, format(time, "%H:%M:%S"), sep = " · ")
+  heading <- paste(c(title, source, if (!qa) format(time, "%H:%M:%S")), collapse = " · ")
+  tools <- shiny::div(class = "reading-tools",
+    control("smaller", "A−", "缩小字号"),
+    control("larger", "A+", "放大字号"),
+    control("focus", "专注书写", "隐藏设置，按 Esc 退出", class = "focus-button"))
+
   shiny::div(class = if (qa) "reader qa-reader" else "reader", `data-label` = heading,
     shiny::div(class = "reading-width",
       shiny::div(class = "reading-top",
@@ -93,21 +98,19 @@ reading_panel <- function(title, source, time, brief, modes, detail = NULL, extr
       if (length(metrics)) shiny::div(class = "metrics", lapply(metrics, function(k) {
         shiny::div(shiny::span(k$title), shiny::strong(k$value))
       })),
-      shiny::div(class = "reader-bar",
-        shiny::div(class = "reading-tabs", if (qa) shiny::strong("模型回答") else lapply(seq_along(modes), function(i) {
+      if (!qa) shiny::div(class = "reader-bar",
+        shiny::div(class = "reading-tabs", lapply(seq_along(modes), function(i) {
           control("mode", names(modes)[i], `data-view` = modes[i],
                         `aria-pressed` = if (i == 1L) "true" else "false")
         })),
-        shiny::div(class = "reading-tools",
-          control("smaller", "A−", "缩小字号"),
-          control("larger", "A+", "放大字号"),
-          control("focus", "专注书写", "隐藏设置，按 Esc 退出", class = "focus-button"))),
+        tools),
       shiny::div(class = "reading-status",
         shiny::span(class = "reading-help", "点文字定位 · ↑ ↓ 换段 · 空格标记已写"),
         shiny::tags$select(class = "reading-jump", `aria-label` = "跳转到段落", title = "跳转到段落", hidden = "hidden"),
         shiny::span(class = "reading-position", sprintf("已写 0 / %d", length(brief))),
         control("prev", "上一段"),
-        control("next", "下一段")),
+        control("next", "下一段"),
+        if (qa) tools),
       answer_section(brief, "brief"),
       if (length(detail)) answer_section(detail, "detail", TRUE),
       if (length(extras)) answer_section(extras, "extra", TRUE),
