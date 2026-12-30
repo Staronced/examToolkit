@@ -138,9 +138,18 @@ document.addEventListener('DOMContentLoaded', () => {
   launch.addEventListener('click', open);
   el('hide').addEventListener('click', hide);
   expand.addEventListener('click', () => scale(!panel.classList.contains('qa-large')));
+  // 标题栏的空白处都可以拖动。双击只重置布局，保留对话、草稿和当前视图。
+  panel.querySelector('.qa-heading').addEventListener('dblclick', e => {
+    if (e.target.closest('button')) return;
+    savedSize = '';
+    manualHeight = false;
+    panel.classList.toggle('qa-fit', view !== 'chat');
+    scale(false);
+  });
   panel.addEventListener('pointerdown', e => {
-    const grip = e.target.closest('#qa-handle, .qa-grip');
-    if (!grip || e.button !== 0 || !e.isPrimary) return;
+    if (!e.isPrimary || e.button !== 0 || e.target.closest('button')) return;
+    const grip = e.target.closest('.qa-heading, .qa-grip');
+    if (!grip) return;
     e.preventDefault();
     const box = panel.getBoundingClientRect();
     if (panel.classList.contains('qa-large')) {

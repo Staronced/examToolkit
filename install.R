@@ -4,7 +4,7 @@
 
 local({
   if (getRversion() < "4.2.0") stop("请先将 R 升至 4.2.0 或更高版本。", call. = FALSE)
-  version <- "0.3.2"
+  version <- "0.3.3"
   tag <- paste0("v", version)
   repo <- "Staronced/examToolkit"
   filename <- paste0("examToolkit_", version, ".tar.gz")

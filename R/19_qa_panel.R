@@ -42,7 +42,7 @@
   }
   div(class = "qa-heading",
     view_button("chat", "返回对话", "back"),
-    div(id = ns("handle"), title = "拖动浮窗，拖动边缘调整大小", .qa_icon("move")),
+    div(id = ns("handle"), title = "拖动可移动浮窗，双击恢复默认大小和位置", .qa_icon("move")),
     actionButton(ns("new"), .qa_icon("new"), `aria-label` = "新建会话", title = "按当前模块新建会话"),
     view_button("threads", "历史会话"),
     view_button("settings", "设置"),
