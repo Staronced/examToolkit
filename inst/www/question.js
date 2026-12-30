@@ -252,12 +252,12 @@ document.addEventListener('DOMContentLoaded', () => {
     el('attachment').textContent = table.value ? table.selectedOptions[0].textContent : '';
     const settings = panel.querySelector('[data-qa=settings]');
     const states = ['设置'];
-    if (toolsOn) states.push('已允许调用工具');
+    if (toolsOn) states.push(el('allow_r').checked ? '已允许执行 R 代码' : '已允许调用工具');
     if (table.value) states.push('已附表');
     settings.title = states.join(' · ');
     settings.classList.toggle('qa-active', states.length > 1);
   }
-  $(el('provider')).add(el('use_tools')).add(el('table')).on('change', updateSettings);
+  $(el('provider')).add(el('use_tools')).add(el('allow_r')).add(el('table')).on('change', updateSettings);
   updateSettings();
 
   Shiny.addCustomMessageHandler('qaView', name => {

@@ -117,7 +117,7 @@ shiny::testServer(server, args = list(analysis = topic, post = fake_post, execut
   stopifnot(is.null(thread()$snapshot), thread()$module == "da")
 })
 
-# 来自模型的名称和 JSON 不能指定可执行代码或任意本地路径。
+# 默认权限下，模型不能通过工具名称或 JSON 参数绕过代码开关。
 local_run <- fn("run_local")
 stopifnot(grepl("不支持", local_run(snapshot, qa_call("x", "run_r"))),
           grepl("参数必须", local_run(snapshot, qa_call("x", "reanalyze", "[]"))),

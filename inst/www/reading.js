@@ -215,22 +215,27 @@
   });
 
   document.addEventListener('keydown', e => {
-    if (e.isComposing || e.defaultPrevented) return;
+    // 部分输入法确认候选词时已结束组合输入，但仍会送出键码 229。
+    if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
     const focused = one('.reader.writing');
     if (e.key === 'Escape' && focused) {
       e.preventDefault();
       focusMode(focused);
       return;
     }
+    if (e.key === 'Enter' && e.target.id === 'qa-question' && !focused) {
+      if (e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const send = one('#qa-send');
+      if (e.repeat || !send.offsetWidth || !e.target.value.trim()) return;
+      // 先提交输入框的即时值，不等 Shiny 的键入延迟。
+      e.target.dispatchEvent(new Event('change', { bubbles: true }));
+      send.click();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !focused) {
       e.preventDefault();
-      if (e.target.closest('#qa-panel')) {
-        if (e.target.id === 'qa-question' && one('#qa-send').offsetWidth && !e.repeat) {
-          // 先提交输入框的即时值，不等 Shiny 的键入延迟。
-          e.target.dispatchEvent(new Event('change', { bubbles: true }));
-          one('#qa-send').click();
-        }
-      } else one('#run_btn')?.click();
+      if (!e.target.closest('#qa-panel')) one('#run_btn')?.click();
       return;
     }
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;

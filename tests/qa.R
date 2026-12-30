@@ -32,13 +32,15 @@ stopifnot(heading$find("#qa-new")$length() == 1L, all(c("threads", "settings") %
           panel$find("#qa-title")$length() == 0L)
 stopifnot(compose$find("#qa-question")$length() == 1L, compose$find("#qa-status")$length() == 1L,
           compose$find("button")$length() == 2L, compose$find("#qa-send")$length() == 1L,
-          compose$find("#qa-stop")$length() == 1L)
+          compose$find("#qa-stop")$length() == 1L,
+          is.null(compose$find("#qa-send")$selectedTags()[[1L]]$attribs$title))
 
 # 三组设置独立展开，工具开关不必展开即可操作，附表和发送预览属于同一组。
 settings <- panel$find("#qa-settings")
 materials <- settings$find("#qa-table")$closest("details")
 stopifnot(settings$find("details")$length() == 3L, settings$find("details #qa-provider")$length() == 1L,
           settings$find("#qa-use_tools")$length() == 1L, settings$find("details #qa-use_tools")$length() == 0L,
+          settings$find("#qa-tools #qa-allow_r")$length() == 1L,
           materials$find("#qa-preview")$length() == 1L)
 
 stopifnot(!grepl("secret", reply(list(status_code = 401L, content = charToRaw("secret")))$error),

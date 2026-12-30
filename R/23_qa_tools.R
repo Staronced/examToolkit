@@ -1,5 +1,5 @@
 .qa_tool_labels <- c(describe_data = "查看变量与缺失", read_summary = "查阅统计表",
-                     reanalyze = "重新计算")
+                     reanalyze = "重新计算", run_r = "执行 R 代码")
 .qa_tool_instruction <- paste0(
   "本轮可调用本机 R 工具。已有材料足够时直接回答；缺少数据时查汇总表，",
   "要求改参数、筛选变量或比较新方案时调用 reanalyze，不能让用户手工补算可由工具取得的结果。",
@@ -20,9 +20,10 @@
     id <- .qa_text(call$id)
     name <- .qa_text(fun$name)
     args <- fun$arguments
+    max_bytes <- if (name == "run_r") 65536L else 8192L
     if (!identical(call$type, "function") || !nzchar(id) || nchar(id) > 200L ||
         !grepl("^[a-zA-Z0-9_-]{1,64}$", name) || !is.character(args) || length(args) != 1L ||
-        is.na(args) || nchar(args, type = "bytes") > 8192L) return(invalid)
+        is.na(args) || nchar(args, type = "bytes") > max_bytes) return(invalid)
     ids[i] <- id
     calls[[i]] <- list(id = id, type = "function", `function` = list(name = name, arguments = args))
   }
@@ -30,6 +31,14 @@
   assistant <- list(role = "assistant", content = .qa_text(message$content), tool_calls = calls)
   if (nzchar(.qa_text(message$reasoning_content))) assistant$reasoning_content <- message$reasoning_content
   list(assistant = assistant)
+}
+
+# 在对话记录里保留可读的多行代码。原始 JSON 仍按接口协议原样回传。
+.qa_work_args <- function(call) {
+  fun <- call[["function"]]
+  if (fun$name != "run_r") return(fun$arguments)
+  code <- tryCatch(jsonlite::parse_json(fun$arguments)[["code"]], error = function(e) NULL)
+  if (nzchar(.qa_text(code))) code else fun$arguments
 }
 
 # 追问用本轮实际取得的结果作为材料，不依赖服务商的工具消息格式。
@@ -41,17 +50,23 @@
   paste(c(content, blocks), collapse = "\n\n")
 }
 
-.qa_run_local <- function(snapshot, call) {
+.qa_run_local <- function(snapshot, call, code_runner = NULL) {
   fun <- call[["function"]]
   name <- fun$name
   if (!name %in% names(.qa_tool_labels)) return("本题不支持该工具。请从已提供的工具中选择。")
+  if (name == "run_r" && (!isTRUE(snapshot$allow_r) || is.null(code_runner))) {
+    return("本题不支持直接执行 R 代码。请使用本轮已提供的工具。")
+  }
   # parse_json 只解析原文，不把模型字符串当作文件路径或网址。
   args <- tryCatch(jsonlite::parse_json(fun$arguments, simplifyVector = FALSE), error = function(e) NULL)
   if (!is.list(args) || is.null(names(args)) || anyDuplicated(names(args)) || any(!nzchar(names(args)))) {
     return("参数必须是 JSON 对象，每个参数只能填写一次。")
   }
   tryCatch({
-    if (name == "reanalyze") .qa_reanalyze(snapshot, args) else .qa_query(snapshot, name, args)
+    switch(name,
+      run_r = code_runner(snapshot, args),
+      reanalyze = .qa_reanalyze(snapshot, args),
+      .qa_query(snapshot, name, args))
   }, error = function(e) {
     hint <- conditionMessage(e)
     if (nchar(hint) > 220L || grepl("[/\\\\]|https?:|API.?Key|sk-", hint, ignore.case = TRUE)) {
@@ -62,36 +77,49 @@
 }
 
 # 子进程只接收题目与参数，不传 Shiny 会话和请求配置。兼容安装包及本地 app.R 两种入口。
-.qa_worker <- function(snapshot, calls, source_root) {
+.qa_worker <- function(snapshot, calls, source_root, library_dir) {
   if (is.null(source_root)) {
-    run <- get(".qa_run_local", envir = asNamespace("examToolkit"))
+    ns <- asNamespace("examToolkit")
   } else {
     setwd(source_root)
     source("R/00_utils_report.R", encoding = "UTF-8")
     load_exam_toolkit(".")
-    run <- get(".qa_run_local", envir = .GlobalEnv)
+    ns <- .GlobalEnv
   }
-  lapply(calls, function(call) run(snapshot, call))
+  run <- get(".qa_run_local", envir = ns)
+  code_runner <- NULL
+  if (isTRUE(snapshot$allow_r) && !is.null(library_dir)) {
+    prepare <- get(".qa_prepare_code", envir = ns)
+    prepare(library_dir)
+    code_runner <- get(".qa_run_code", envir = ns)
+  }
+  lapply(calls, function(call) run(snapshot, call, code_runner))
 }
 
-# 轻量查询直接读取汇总。涉及拟合的批次交给后台进程，可在等待期间终止。
+# 轻量查询直接读取汇总。任意代码只能从后台路径进入，且须有本轮明确授予的权限。
 .qa_execute <- function(snapshot, calls, finished) {
   cancelled <- FALSE
-  if (!any(vapply(calls, function(x) x[["function"]]$name == "reanalyze", logical(1)))) {
+  tools <- vapply(calls, function(x) x[["function"]]$name, character(1))
+  use_code <- isTRUE(snapshot$allow_r) && "run_r" %in% tools
+  if (!use_code && !"reanalyze" %in% tools) {
     later::later(function() {
       if (!cancelled) finished(lapply(calls, function(call) .qa_run_local(snapshot, call)))
     })
     return(function() cancelled <<- TRUE)
   }
   root <- if (!isNamespace(environment(.qa_worker))) getwd()
-  job <- callr::r_bg(.qa_worker, args = list(snapshot, calls, root),
+  library_dir <- if (use_code) .qa_code_library()
+  # 安装包可能需要下载和编译，仍可随时手动停止。
+  timeout <- if (use_code) 900 else 90
+  job <- callr::r_bg(.qa_worker, args = list(snapshot, calls, root, library_dir),
                      user_profile = FALSE, supervise = TRUE, stdout = NULL, stderr = NULL,
+                     cmdargs = c("--slave", "--no-save", "--no-restore", "--no-environ"),
                      env = c(callr::rcmd_safe_env(), OPENAI_API_KEY = "", DEEPSEEK_API_KEY = "",
                              EXAMTOOLKIT_API_KEY = ""))
   started <- Sys.time()
   stop_job <- function() {
     cancelled <<- TRUE
-    if (job$is_alive()) job$kill()
+    if (job$is_alive()) job$kill_tree()
     invisible(NULL)
   }
   poll <- function() {
@@ -100,7 +128,7 @@
       results <- tryCatch(job$get_result(), error = function(e) NULL)
       return(finished(results))
     }
-    if (as.numeric(difftime(Sys.time(), started, units = "secs")) >= 90) {
+    if (as.numeric(difftime(Sys.time(), started, units = "secs")) >= timeout) {
       stop_job()
       return(finished(NULL))
     }
@@ -120,8 +148,17 @@
     }))
   }
   original <- messages
-  schemas <- c(.qa_query_schemas(snapshot), list(.qa_analysis_schema(snapshot)))
-  messages[[1L]]$content <- paste(.qa_instruction, .qa_tool_instruction, sep = "\n")
+  schemas <- .qa_query_schemas(snapshot)
+  instructions <- .qa_instruction
+  if (!is.null(snapshot$spec)) {
+    schemas <- c(schemas, list(.qa_analysis_schema(snapshot)))
+    instructions <- c(instructions, .qa_tool_instruction)
+  }
+  if (isTRUE(snapshot$allow_r)) {
+    schemas <- c(schemas, list(.qa_code_schema()))
+    instructions <- c(instructions, .qa_code_instruction)
+  }
+  messages[[1L]]$content <- paste(instructions, collapse = "\n")
   current <- NULL
   cancelled <- FALSE
   work <- list()
@@ -175,7 +212,7 @@
       if (length(results) != length(calls)) return(complete(failed))
       # 每批结果按请求顺序一次追加，后续轮次继续提供同一组工具。
       records <- lapply(seq_along(calls), function(i) {
-        list(label = labels[i], args = calls[[i]][["function"]]$arguments, text = results[[i]])
+        list(label = labels[i], args = .qa_work_args(calls[[i]]), text = results[[i]])
       })
       responses <- lapply(seq_along(calls), function(i) {
         list(role = "tool", tool_call_id = calls[[i]]$id, content = results[[i]])

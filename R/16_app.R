@@ -766,8 +766,12 @@ exam_server <- function(input, output, session) {
   })
   .qa_server("qa", reactive({
     module <- req(input$module)
-    if (up_to_date()) list(module = module, res = res_store(), time = run_time(), snapshot = run_snapshot())
-    else list(module = module, res = NULL, time = NULL)
+    if (up_to_date()) {
+      return(list(module = module, res = res_store(), time = run_time(), snapshot = run_snapshot()))
+    }
+    # 尚未拟合时仍可用已读入的工作表做独立分析，上传未完成时保留题型问答。
+    data <- tryCatch(cur_data(), shiny.silent.error = function(e) NULL)
+    list(module = module, res = NULL, time = NULL, data = data)
   }))
 
   output$run_status_ui <- renderUI({

@@ -63,7 +63,10 @@
       tags$details(id = ns("tools"), class = "qa-option",
         tags$summary(.qa_icon("tools"), "允许调用工具"),
         p(class = "qa-hint", textOutput(ns("tool_scope"), inline = TRUE)),
-        p(class = "qa-hint", "每次重算都沿用原题设置，不改动主页面。模型会收到所需的变量名和统计汇总。连续调用可能多次计费，可随时点停止。")),
+        shiny::conditionalPanel("input.use_tools", ns = ns,
+          div(class = "qa-code-setting",
+            checkboxInput(ns("allow_r"), "允许执行任意 R 代码和安装包", FALSE),
+            p(class = "qa-hint", "仅对可信接口开启。模型生成的代码可读写本机文件、联网，运行输出会发回接口。")))),
       div(class = "qa-switch", checkboxInput(ns("use_tools"), "允许调用工具", FALSE))),
     tags$details(id = ns("materials"), class = "qa-option",
       tags$summary(.qa_icon("materials"), "发送内容", span(id = ns("attachment"))),
@@ -100,7 +103,7 @@
                              placeholder = "针对本题提问…"),
         div(class = "qa-actions",
           shiny::conditionalPanel("!output.busy", ns = ns,
-            actionButton(ns("send"), .qa_icon("send"), title = "发送（Ctrl / ⌘ + Enter）",
+            actionButton(ns("send"), .qa_icon("send"),
                          `aria-label` = "发送问题")),
           shiny::conditionalPanel("output.busy", ns = ns,
             actionButton(ns("stop"), .qa_icon("stop"), title = "停止等待", `aria-label` = "停止等待"))))))
@@ -124,7 +127,7 @@
     if (length(turn$work)) tags$details(class = "qa-work",
       tags$summary(paste0("本地 R · ", paste(unique(vapply(turn$work, function(x) x$label, character(1))), collapse = "、"))),
       lapply(turn$work, function(item) {
-        tags$pre(paste(item$label, item$args, item$text, sep = "\n"))
+        tags$pre(paste0(item$label, "\n", item$args, "\n\n", item$text))
       })))
 }
 
@@ -161,7 +164,7 @@
   guide <- exam_guides[[current$module]]
   if (!first && !nzchar(table)) return("")
   if (is.null(current$res)) {
-    return(paste(c(guide$title, "尚未运行分析，没有本题的实际数值。", guide$when, guide$setup,
+    return(paste(c(guide$title, "尚未运行主页面分析。", guide$when, guide$setup,
                    unlist(guide$items, use.names = FALSE)), collapse = "\n"))
   }
   if (first) return(paste(guide$title, guide$setup, .qa_context(current$res, table), sep = "\n"))
@@ -170,6 +173,9 @@
 
 # 首问锁定原题。工具只在本地读数据与参数，不持有拟合对象或页面输入。
 .qa_snapshot <- function(current) {
+  if (is.null(current$res) && is.data.frame(current$data)) {
+    return(list(module = current$module, data = current$data, spec = NULL, tables = list()))
+  }
   snapshot <- current$snapshot
   if (is.null(snapshot) || is.null(current$res)) return(NULL)
   snapshot$tables <- .qa_query_tables(current$res)
@@ -189,7 +195,9 @@
     same_topic <- reactive({
       original <- thread()
       current <- analysis()
-      is.null(original) || (identical(original$module, current$module) && identical(original$time, current$time))
+      if (is.null(original)) return(TRUE)
+      if (!identical(original$module, current$module) || !identical(original$time, current$time)) return(FALSE)
+      !is.null(current$res) || identical(original$snapshot$data, current$data)
     })
 
     cancel <- function() {
@@ -200,6 +208,24 @@
       }
     }
     session$onSessionEnded(cancel)
+    # 代码权限只授予当前接口。关闭开关或换地址时，同时终止尚未结束的代码请求。
+    code_target <- reactive(list(provider = input$provider, base = if (identical(input$provider, "custom")) input$base))
+    grant <- reactiveVal(NULL)
+    observeEvent(input$allow_r, {
+      grant(if (isTRUE(input$allow_r) && isTRUE(input$use_tools)) code_target() else NULL)
+    }, priority = 20)
+    allow_r <- reactive({
+      isTRUE(input$use_tools) && isTRUE(input$allow_r) && identical(grant(), code_target())
+    })
+    observeEvent(allow_r(), {
+      if (allow_r()) return()
+      grant(NULL)
+      if (isTRUE(input$allow_r)) updateCheckboxInput(session, "allow_r", value = FALSE)
+      if (isTRUE(pending()$allow_r)) {
+        cancel()
+        status("已停止本次请求。")
+      }
+    }, priority = 10)
     switch_to <- function(id, question = "", table = "") {
       cancel()
       active(id)
@@ -240,13 +266,14 @@
       prompt <- if (same_topic()) "针对本题提问…" else "继续追问原题…"
       shiny::updateTextAreaInput(session, "question", placeholder = prompt)
     })
-    has_snapshot <- reactive({
-      if (is.null(thread())) !is.null(analysis()$snapshot) else !is.null(thread()$snapshot)
+    available <- reactive({
+      if (is.null(thread())) .qa_snapshot(analysis()) else thread()$snapshot
     })
     output$tool_scope <- renderText({
-      if (has_snapshot()) return("可以查变量和缺失情况、读取汇总表，也可以换参数重算并比较不同方案。")
-      if (is.null(thread())) "请先运行分析，再发送第一个问题。没有结果时只回答方法和设置。"
-      else "这段对话开始时还没有分析结果。请运行分析，再点右上角的加号新建会话。"
+      if (!is.null(available()$spec)) return("可查变量、读取汇总表和换参数重算。其他分析可开启下方的 R 代码权限。")
+      if (!is.null(available())) return("已有数据。开启 R 代码权限可直接分析，或先在主页面运行分析再新建会话。")
+      if (is.null(thread())) "读入数据后即可进行分析。"
+      else "首问时没有数据。请先读入数据，再新建会话。"
     })
     output$status <- renderText(if (!is.null(pending())) progress() else status())
     outputOptions(output, "status", suspendWhenHidden = FALSE)
@@ -286,7 +313,9 @@
       if (is.null(materials())) return("请重新选择附表。")
       roles <- c(system = "答题要求", user = "提问", assistant = "回答")
       pieces <- vapply(messages(), function(m) paste(roles[m$role], m$content, sep = "\n"), character(1))
-      if (isTRUE(input$use_tools) && has_snapshot()) {
+      if (allow_r() && !is.null(available())) {
+        pieces <- c("已允许执行 R 代码和安装包。模型会收到代码的控制台输出，可能包含原始记录。", pieces)
+      } else if (isTRUE(input$use_tools) && !is.null(available()$spec)) {
         pieces <- c("已允许调用本地 R 工具。发送后可能追加变量信息、汇总表和重算结果。", pieces)
       }
       paste(pieces, collapse = "\n\n")
@@ -307,16 +336,21 @@
       item <- thread()
       if (is.null(item)) {
         item <- list(module = current$module, time = current$time,
-                     endpoint = config$endpoint, snapshot = .qa_snapshot(current), turns = list())
+                     endpoint = config$endpoint, snapshot = available(), turns = list())
       }
       if (!identical(item$endpoint, config$endpoint)) {
         return(status("这段对话使用了其他接口。请切回原接口，或新建会话。"))
       }
       status("")
       request <- messages()
-      snapshot <- if (isTRUE(input$use_tools)) item$snapshot
+      snapshot <- NULL
+      if (isTRUE(input$use_tools) && (!is.null(item$snapshot$spec) || allow_r())) {
+        snapshot <- item$snapshot
+        if (!is.null(snapshot)) snapshot$allow_r <- allow_r()
+      }
       progress("正在回答…")
       job <- new.env(parent = emptyenv())
+      job$allow_r <- isTRUE(snapshot$allow_r)
       pending(job)
       session$sendCustomMessage("qaView", "waiting")
       finish <- function(result) shiny::isolate({

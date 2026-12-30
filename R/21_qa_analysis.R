@@ -1,4 +1,4 @@
-# 工具只重算首问所在的分析，不接受函数名、公式或脚本。
+# 预设的 reanalyze 工具只重算首问所在的分析，不接受函数名、公式或脚本。
 # 同一份参数定义供接口和本地校验使用，避免模型可见的选项和实际可用范围不一致。
 .qa_options <- function(fun, wide) {
   choice <- function(values, label) list(type = "string", enum = as.list(unname(values)), description = label)
