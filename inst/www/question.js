@@ -5,11 +5,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const launch = el('launch');
   const expand = el('expand');
   const field = el('question');
-  const tools = panel.querySelectorAll('.qa-actions [data-qa]');
+  const navigation = panel.querySelectorAll('.qa-heading [data-qa]');
+  const scroll = el('scroll');
   const margin = 8;
+  const minTallHeight = 235;
   let drag;
   let previousFocus;
   let view = 'chat';
+  let chatPosition = 0;
   let hasAnswer = false;
   let manualHeight = false;
   let savedSize;
@@ -80,22 +83,31 @@ document.addEventListener('DOMContentLoaded', () => {
     fit();
   }
   function showView(name) {
+    if (view === 'chat' && name !== 'chat') chatPosition = scroll.scrollTop;
     view = name;
     const tall = name !== 'chat' || hasAnswer;
-    const wasCompact = panel.offsetHeight < 260;
+    const wasCompact = panel.offsetHeight < minTallHeight;
     panel.classList.toggle('qa-tall', tall);
     if (tall && manualHeight && wasCompact && !panel.hidden) {
       panel.style.height = '';
       manualHeight = false;
     }
     if (!tall && !manualHeight) panel.style.height = '';
+    panel.classList.toggle('qa-fit', name !== 'chat' && !manualHeight);
     panel.querySelectorAll('.qa-view').forEach(node => {
       node.hidden = node.id !== 'qa-' + name;
     });
-    tools.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.qa === name)));
-    el('scroll').scrollTop = 0;
+    navigation.forEach(button => {
+      if (button.dataset.qa === 'chat') button.hidden = name === 'chat';
+      else button.setAttribute('aria-pressed', String(button.dataset.qa === name));
+    });
+    scroll.scrollTop = name === 'chat' ? chatPosition : 0;
     fit();
     $(panel).trigger('shown');
+  }
+  function returnToChat() {
+    showView('chat');
+    field.focus({ preventScroll: true });
   }
   function markUnread(unread) {
     launch.classList.toggle('qa-unread', unread);
@@ -122,6 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
     target.focus({ preventScroll: true });
   }
 
+  showView('chat');
   launch.addEventListener('click', open);
   el('hide').addEventListener('click', hide);
   expand.addEventListener('click', () => scale(!panel.classList.contains('qa-large')));
@@ -146,7 +159,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const dy = e.clientY - drag.y;
     if (!side) return place(box.left + dx, box.top + dy);
     const minW = Math.min(330, innerWidth - margin * 2);
-    const minH = Math.min(hasAnswer || view !== 'chat' ? 275 : 154, innerHeight - margin * 2);
+    const minimum = hasAnswer || view !== 'chat' ? minTallHeight : 122;
+    const minH = Math.min(minimum, box.height, innerHeight - margin * 2);
     const left = side.includes('w') ? clamp(box.left + dx, margin, box.right - minW) : box.left;
     const top = side.includes('n') ? clamp(box.top + dy, margin, box.bottom - minH) : box.top;
     const right = side.includes('e') ? clamp(box.right + dx, left + minW, innerWidth - margin) : box.right;
@@ -154,6 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (/[ew]/.test(side)) panel.style.width = right - left + 'px';
     if (/[ns]/.test(side)) {
       manualHeight = true;
+      panel.classList.remove('qa-fit');
       panel.style.height = bottom - top + 'px';
     }
     place(left, top);
@@ -167,23 +182,20 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || panel.hidden) return;
     if (document.body.classList.contains('reading-only')) return;
-    if (view !== 'chat') showView('chat');
+    if (view !== 'chat') returnToChat();
     else hide();
   });
 
   function quote(text, table = '') {
     open();
-    showView('chat');
+    returnToChat();
     Shiny.setInputValue('qa-quote', { text, table }, { priority: 'event' });
-    field.focus({ preventScroll: true });
   }
   document.addEventListener('exam:question', e => quote(e.detail));
   document.addEventListener('click', e => {
     if (e.target.closest('#ask-table')) {
       quote('请解释这张统计表中的关键数字，并写出本题的结论。', document.getElementById('table_choice').value);
     }
-    const button = e.target.closest('#qa-panel [data-qa]');
-    if (button) showView(button.dataset.qa === view ? 'chat' : button.dataset.qa);
     const thread = e.target.closest('.qa-choice');
     if (thread) Shiny.setInputValue('qa-choose', thread.dataset.thread, { priority: 'event' });
     const suggestion = e.target.closest('.qa-suggestion');
@@ -192,6 +204,25 @@ document.addEventListener('DOMContentLoaded', () => {
       field.dispatchEvent(new Event('change', { bubbles: true }));
       field.focus({ preventScroll: true });
     }
+  });
+
+  navigation.forEach(button => button.addEventListener('click', () => {
+    const next = button.dataset.qa;
+    if (view === next || next === 'chat') returnToChat();
+    showView(next);
+  }));
+
+  // 展开后通知 Shiny 刷新预览和提示，避免读到收起前的内容。
+  panel.querySelectorAll('.qa-option').forEach(section => {
+    section.addEventListener('toggle', () => {
+      $(section).trigger(section.open ? 'shown' : 'hidden');
+      if (!section.open || view !== 'settings') return;
+      const box = section.getBoundingClientRect();
+      const bounds = scroll.getBoundingClientRect();
+      if (box.bottom > bounds.bottom) {
+        scroll.scrollTop += Math.min(box.top - bounds.top, box.bottom - bounds.bottom);
+      }
+    });
   });
 
   // 自定义地址改变时，不把原来输入的密钥带给新的服务。
@@ -205,25 +236,32 @@ document.addEventListener('DOMContentLoaded', () => {
   el('profile').addEventListener('change', () => {
     panel.querySelectorAll('input[type=password]').forEach(clearKey);
   });
-  el('use_tools').addEventListener('change', e => {
-    const button = panel.querySelector('[data-qa=tools]');
-    button.classList.toggle('qa-enabled', e.target.checked);
-    button.title = e.target.checked ? '本地 R 工具已开启' : '本地 R 工具';
-  });
+  function updateSettings() {
+    const toolsOn = el('use_tools').checked;
+    const table = el('table');
+    el('service_name').textContent = el('provider').selectedOptions[0]?.textContent || '';
+    el('attachment').textContent = table.value ? table.selectedOptions[0].textContent : '';
+    const settings = panel.querySelector('[data-qa=settings]');
+    const states = ['设置'];
+    if (toolsOn) states.push('已允许调用工具');
+    if (table.value) states.push('已附表');
+    settings.title = states.join(' · ');
+    settings.classList.toggle('qa-active', states.length > 1);
+  }
+  $(el('provider')).add(el('use_tools')).add(el('table')).on('change', updateSettings);
+  updateSettings();
+
   Shiny.addCustomMessageHandler('qaView', name => {
-    if (name === 'answer' || name === 'new') hasAnswer = name === 'answer';
+    if (name === 'answer' || name === 'new') {
+      hasAnswer = name === 'answer';
+      chatPosition = 0;
+    }
+    if (name === 'settings') el('api').open = true;
     showView(name === 'settings' ? name : 'chat');
     if (name === 'new' && !panel.hidden) field.focus({ preventScroll: true });
     if (panel.hidden && name === 'answer') markUnread(true);
   });
   $(document).on('shiny:value', e => {
     if (e.name === 'qa-status') requestAnimationFrame(fit);
-  });
-  $(document).on('shiny:inputchanged', e => {
-    if (e.name === 'qa-table') {
-      const button = panel.querySelector('[data-qa=materials]');
-      button.classList.toggle('qa-attached', Boolean(e.value));
-      button.title = e.value ? '已附表，点击核对发送内容' : '附表与发送预览';
-    }
   });
 });

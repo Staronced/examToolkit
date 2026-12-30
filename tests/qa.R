@@ -16,10 +16,31 @@ stopifnot(identical(endpoint(paste0(url, "/")), path), identical(endpoint(path),
           fails(endpoint("https://user@example.invalid/v1")), fails(endpoint("file:///tmp")),
           fails(endpoint("https://example.invalid/v1?key=secret")))
 Sys.setenv(EXAMTOOLKIT_API_KEY = "local-test-key", EXAMTOOLKIT_BASE_URL = url)
+ui <- fn("ui")("qa")
 stopifnot(config("custom", url, "mock", "")$key == "local-test-key",
           fails(config("custom", "https://other.invalid/v1", "mock", "")),
           fails(config("custom", url, "mock", "key\r\nheader")),
-          !grepl("local-test-key", as.character(fn("ui")("qa")), fixed = TRUE))
+          !grepl("local-test-key", as.character(ui), fixed = TRUE))
+
+# 会话操作集中在标题栏，输入区只保留发送和停止两个按钮。
+panel <- htmltools::tagQuery(ui)
+heading <- panel$find(".qa-heading")
+views <- lapply(heading$find("button")$selectedTags(), function(button) button$attribs[["data-qa"]])
+compose <- panel$find(".qa-compose")
+stopifnot(heading$find("#qa-new")$length() == 1L, all(c("threads", "settings") %in% unlist(views)),
+          heading$find("#qa-handle svg")$length() == 1L, heading$find(".fa-grip-vertical")$length() == 0L,
+          panel$find("#qa-title")$length() == 0L)
+stopifnot(compose$find("#qa-question")$length() == 1L, compose$find("#qa-status")$length() == 1L,
+          compose$find("button")$length() == 2L, compose$find("#qa-send")$length() == 1L,
+          compose$find("#qa-stop")$length() == 1L)
+
+# 三组设置独立展开，工具开关不必展开即可操作，附表和发送预览属于同一组。
+settings <- panel$find("#qa-settings")
+materials <- settings$find("#qa-table")$closest("details")
+stopifnot(settings$find("details")$length() == 3L, settings$find("details #qa-provider")$length() == 1L,
+          settings$find("#qa-use_tools")$length() == 1L, settings$find("details #qa-use_tools")$length() == 0L,
+          materials$find("#qa-preview")$length() == 1L)
+
 stopifnot(!grepl("secret", reply(list(status_code = 401L, content = charToRaw("secret")))$error),
           !is.null(reply(list(status_code = 200L, content = charToRaw("not-json")))$error))
 body <- charToRaw('{"choices":[{"message":{"content":"回答","reasoning_content":"private"}}]}')
@@ -52,7 +73,7 @@ shiny::testServer(server, args = list(analysis = topic, post = fake_post), {
   record$done(list(answer = "保留两个。"))
   session$flushReact()
   original <- active()
-  stopifnot(output$title == "主成分与主成分回归",
+  stopifnot(thread()$module == "pca",
             !grepl("模型回答|reading-status|专注书写|[0-9]{2}:[0-9]{2}:[0-9]{2}", output$answer$html))
   topic(list(module = "fa", res = NULL, time = NULL))
   session$flushReact()

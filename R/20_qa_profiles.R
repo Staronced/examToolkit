@@ -87,7 +87,7 @@
   if (nzchar(Sys.getenv(env))) paste("留空使用", env) else "未保存的密钥仅本次有效"
 }
 
-.qa_settings <- function(ns) {
+.qa_profile_form <- function(ns) {
   providers <- .qa_providers_local()
   configured <- vapply(providers, function(p) nzchar(Sys.getenv(p$env)), logical(1))
   provider <- if (nzchar(providers$custom$base)) "custom" else if (configured["openai"] && !configured["deepseek"]) "openai" else "deepseek"
@@ -101,8 +101,7 @@
     shiny::conditionalPanel(sprintf("input.provider === '%s'", id), ns = ns,
       shiny::passwordInput(ns(paste0(id, "_key")), "API Key", placeholder = .qa_key_hint(id), width = "100%"))
   })
-  div(id = ns("settings"), class = "qa-view", hidden = "hidden",
-    tags$h3("接口设置"),
+  tagList(
     div(class = "qa-config",
       div(class = "qa-profile-grid",
         selectInput(ns("profile"), "本机配置", c("临时 / 新建配置" = ""), selectize = FALSE, width = "100%"),
@@ -118,10 +117,9 @@
     div(class = "qa-profile-actions",
       actionButton(ns("save_profile"), "保存到本机", class = "btn-soft"),
       shiny::conditionalPanel("input.profile", ns = ns,
-        actionButton(ns("delete_profile"), "删除配置", class = "btn-soft-danger")),
-      tags$button(type = "button", class = "btn-soft", `data-qa` = "chat", "返回提问")),
+        actionButton(ns("delete_profile"), "删除配置", class = "btn-soft-danger"))),
     div(class = "qa-hint", role = "status", textOutput(ns("profile_status"), inline = TRUE)),
-    p(class = "qa-hint", "密钥只存入系统凭据库。本机模型可留空。每次提问会发送这段对话的历史问答和首问材料。"))
+    p(class = "qa-hint", "密钥只保存在系统凭据库。本机模型无需认证时可留空。"))
 }
 
 .qa_restore_profile <- function(session, item) {

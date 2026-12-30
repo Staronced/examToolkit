@@ -1,11 +1,17 @@
 # 内嵌单色线图，不依赖外部字体或网络。图标名称由调用处给出。
 .qa_icon <- function(name) {
   path <- switch(name,
-    new = "M5 12h14M12 5v14",
-    threads = "M6 14H4a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2V7 M9 12a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v2l-4-2h-4a2 2 0 0 1-2-2Z",
-    materials = "M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l5 5v2 M14 3v5h5 M8 9h2 M19.5 15.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M18.5 18.5l3.5 3.5",
-    tools = "M6 2.5h12a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2Z M8 7h8 M8 12h.1 M12 12h.1 M16 12h.1 M8 16.5h.1 M12 16.5h.1 M16 16.5h.1",
-    settings = "M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+    move = "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
+    back = "M20 12H4m7-7-7 7 7 7",
+    new = "M8 19.5 3 22l1.4-5A9.5 9.5 0 1 1 8 19.5Z M8 11.5h8M12 7.5v8",
+    threads = "M3 4v5h5 M3.5 9a9 9 0 1 1-.2 5.5 M12 7v5l3.5 2",
+    settings = paste0(
+      "M10 2h4l.6 2.6 2.5 1.5 2.6-.8 2 3.4-2 1.9v2.8l2 1.9-2 3.4-2.6-.8-2.5 1.5-.6 2.6h-4",
+      "l-.6-2.6-2.5-1.5-2.6.8-2-3.4 2-1.9v-2.8l-2-1.9 2-3.4 2.6.8 2.5-1.5Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"),
+    api = "M14.5 14a6 6 0 1 0-4.5-4.5L3 16.5V21h4v-3h3v-2l2-2Z M16.5 7.5h.1",
+    tools = "M14.5 3A6 6 0 0 0 9 11L3.5 16.5a2.8 2.8 0 0 0 4 4L13 15a6 6 0 0 0 8-7l-4 4-4-4 4-4a6 6 0 0 0-2.5-1Z",
+    materials = "M6 3h8l5 5v13H5V3Z M14 3v5h5 M9 12h6 M9 16h5",
+    edge = "M15.5 5 8.5 12l7 7",
     send = "M12 19V5m-7 7 7-7 7 7",
     stop = "M6.5 6.5h11v11h-11Z",
     expand = "M4 9V5a1 1 0 0 1 1-1h4 M15 4h4a1 1 0 0 1 1 1v4 M20 15v4a1 1 0 0 1-1 1h-4 M9 20H5a1 1 0 0 1-1-1v-4",
@@ -28,59 +34,71 @@
   }, error = function(e) "")
 }
 
+# 标题栏保留一块独立的拖动区域，操作按钮不会触发移动。
+.qa_heading <- function(ns) {
+  view_button <- function(view, label, icon = view) {
+    tags$button(type = "button", `data-qa` = view, `aria-controls` = ns(view),
+                `aria-label` = label, title = label, .qa_icon(icon))
+  }
+  div(class = "qa-heading",
+    view_button("chat", "返回对话", "back"),
+    div(id = ns("handle"), title = "拖动浮窗，拖动边缘调整大小", .qa_icon("move")),
+    actionButton(ns("new"), .qa_icon("new"), `aria-label` = "新建会话", title = "按当前模块新建会话"),
+    view_button("threads", "历史会话"),
+    view_button("settings", "设置"),
+    span(class = "qa-divider", `aria-hidden` = "true"),
+    tags$button(id = ns("expand"), type = "button", `aria-pressed` = "false",
+                `aria-label` = "放大浮窗", title = "放大浮窗", .qa_icon("expand")),
+    tags$button(id = ns("hide"), type = "button", `aria-label` = "收起浮窗",
+                title = "收起浮窗（Esc）", .qa_icon("hide")))
+}
+
+# 各分组始终保留在页面中，展开和收起不重置表单。
+.qa_settings <- function(ns) {
+  div(id = ns("settings"), class = "qa-view", hidden = "hidden",
+    tags$details(id = ns("api"), class = "qa-option",
+      tags$summary(.qa_icon("api"), "API 接口配置", span(id = ns("service_name"))),
+      .qa_profile_form(ns)),
+    div(class = "qa-tool-row",
+      tags$details(id = ns("tools"), class = "qa-option",
+        tags$summary(.qa_icon("tools"), "允许调用工具"),
+        p(class = "qa-hint", textOutput(ns("tool_scope"), inline = TRUE)),
+        p(class = "qa-hint", "每次重算都沿用原题设置，不改动主页面。模型会收到所需的变量名和统计汇总。连续调用可能多次计费，可随时点停止。")),
+      div(class = "qa-switch", checkboxInput(ns("use_tools"), "允许调用工具", FALSE))),
+    tags$details(id = ns("materials"), class = "qa-option",
+      tags$summary(.qa_icon("materials"), "发送内容", span(id = ns("attachment"))),
+      shiny::conditionalPanel("output.can_attach", ns = ns,
+        selectInput(ns("table"), "本次附加的统计表", choices = c("不附加" = ""), width = "100%", selectize = FALSE)),
+      p(class = "qa-hint", "首问附上当前模块的材料，追问沿用原题和历史问答。附表和引用段落可能含个人信息，请核对后再发送。"),
+      shiny::verbatimTextOutput(ns("preview"))))
+}
+
 # 浮窗始终挂在同一个 Shiny 会话中，收起和拖动均不重新创建输入框。
 .qa_ui <- function(id) {
   ns <- shiny::NS(id)
-  tool <- function(view, title) {
-    tags$button(type = "button", class = "btn-soft", `data-qa` = view, `aria-label` = title, title = title, .qa_icon(view))
-  }
   grips <- lapply(c("n","s","w","e","nw","ne","sw","se"), function(side) {
     span(class = "qa-grip", `data-side` = side, `aria-hidden` = "true")
   })
   tagList(
     tags$button(id = ns("launch"), type = "button", `aria-expanded` = "false",
                 `aria-controls` = ns("panel"), `aria-label` = "本题问答", title = "本题问答",
-                .qa_icon("bubble")),
+                .qa_icon("edge"), .qa_icon("bubble")),
     tags$section(id = ns("panel"), class = "qa-panel", hidden = "hidden", `aria-label` = "本题问答",
-      grips,
-      div(class = "qa-heading",
-        div(id = ns("handle"), title = "拖动标题栏移动浮窗，拖动边缘调整大小",
-            icon("grip-vertical"), textOutput(ns("title"), inline = TRUE)),
-        tags$button(id = ns("expand"), type = "button", `aria-pressed` = "false",
-                    `aria-label` = "放大浮窗", title = "放大浮窗", .qa_icon("expand")),
-        tags$button(id = ns("hide"), type = "button", `aria-label` = "收起浮窗",
-                    title = "收起浮窗（Esc）", .qa_icon("hide"))),
+      grips, .qa_heading(ns),
       div(id = ns("scroll"),
         div(id = ns("chat"), class = "qa-view",
           uiOutput(ns("answer")), uiOutput(ns("earlier")),
           shiny::conditionalPanel("!output.has_turns", ns = ns, uiOutput(ns("suggestions")))),
         .qa_settings(ns),
-        div(id = ns("tools"), class = "qa-view", hidden = "hidden",
-          tags$h3("本地 R 工具"),
-          checkboxInput(ns("use_tools"), "允许模型查表和重算", FALSE),
-          p(class = "qa-hint", textOutput(ns("tool_scope"), inline = TRUE)),
-          p(class = "qa-hint", "每次都从原题设置开始，不改动主页面。模型会收到所需的变量名和统计汇总。工具可连续调用，接口可能多次计费。点停止按钮可随时中断。"),
-          tags$button(type = "button", class = "btn-soft", `data-qa` = "chat", "返回提问")),
         div(id = ns("threads"), class = "qa-view", hidden = "hidden",
-          tags$h3("本次会话中的对话"), uiOutput(ns("choices")),
+          tags$h3("历史会话"), uiOutput(ns("choices")),
           shiny::conditionalPanel("output.has_turns", ns = ns,
-            actionButton(ns("clear"), "删除当前对话", class = "btn-soft-danger"))),
-        div(id = ns("materials"), class = "qa-view", hidden = "hidden",
-          tags$h3("发送内容"),
-          shiny::conditionalPanel("output.can_attach", ns = ns,
-            selectInput(ns("table"), "本次附加的统计表", choices = c("不附加" = ""), width = "100%", selectize = FALSE)),
-          p(class = "qa-hint", "首问附上当前模块和分析摘要，追问沿用原题。附表和引用段落可能含个人信息，请核对下方内容。"),
-          shiny::verbatimTextOutput(ns("preview")))),
+            actionButton(ns("clear"), "删除当前会话", class = "btn-soft-danger")))),
       div(class = "qa-compose",
         div(class = "qa-status", role = "status", textOutput(ns("status"), inline = TRUE)),
         shiny::textAreaInput(ns("question"), "你的问题", rows = 2, resize = "none", width = "100%",
                              placeholder = "针对本题提问…"),
         div(class = "qa-actions",
-          actionButton(ns("new"), .qa_icon("new"), class = "btn-soft", `aria-label` = "新对话", title = "按当前模块新建对话"),
-          tool("threads", "切换或删除对话"),
-          tool("materials", "附表与发送预览"),
-          tool("tools", "本地 R 工具"),
-          tool("settings", "接口设置"),
           shiny::conditionalPanel("!output.busy", ns = ns,
             actionButton(ns("send"), .qa_icon("send"), title = "发送（Ctrl / ⌘ + Enter）",
                          `aria-label` = "发送问题")),
@@ -134,13 +152,8 @@
     turns <- thread$turns
     tags$button(type = "button", class = "qa-choice", `data-thread` = id,
       `aria-pressed` = if (id == selected) "true" else "false",
-      span(thread$title, " · ", length(turns), " 轮"), tags$strong(turns[[1L]]$question))
+      tags$strong(turns[[1L]]$question), span(length(turns), " 轮"))
   })
-}
-
-.qa_topic <- function(current) {
-  name <- names(exam_modules)[match(current$module, exam_modules)]
-  if (is.null(current$res)) paste(name, "题型提示", sep = " · ") else name
 }
 
 # 尚未运行时可问方法和设置。运行后默认附摘要，后续只追加主动指定的表。
@@ -223,9 +236,9 @@
     output$has_turns <- reactive(nzchar(active()))
     output$can_attach <- reactive(same_topic() && !is.null(analysis()$res))
     for (name in c("busy", "has_turns", "can_attach")) outputOptions(output, name, suspendWhenHidden = FALSE)
-    output$title <- renderText({
-      title <- if (is.null(thread())) .qa_topic(analysis()) else thread()$title
-      if (same_topic()) title else paste0("原题 · ", title)
+    observeEvent(same_topic(), {
+      prompt <- if (same_topic()) "针对本题提问…" else "继续追问原题…"
+      shiny::updateTextAreaInput(session, "question", placeholder = prompt)
     })
     has_snapshot <- reactive({
       if (is.null(thread())) !is.null(analysis()$snapshot) else !is.null(thread()$snapshot)
@@ -233,7 +246,7 @@
     output$tool_scope <- renderText({
       if (has_snapshot()) return("可以查变量和缺失情况、读取汇总表，也可以换参数重算并比较不同方案。")
       if (is.null(thread())) "请先运行分析，再发送第一个问题。没有结果时只回答方法和设置。"
-      else "这段对话开始时还没有分析结果。请运行分析，再点加号新建对话。"
+      else "这段对话开始时还没有分析结果。请运行分析，再点右上角的加号新建会话。"
     })
     output$status <- renderText(if (!is.null(pending())) progress() else status())
     outputOptions(output, "status", suspendWhenHidden = FALSE)
@@ -293,11 +306,11 @@
       current <- analysis()
       item <- thread()
       if (is.null(item)) {
-        item <- list(title = .qa_topic(current), module = current$module, time = current$time,
+        item <- list(module = current$module, time = current$time,
                      endpoint = config$endpoint, snapshot = .qa_snapshot(current), turns = list())
       }
       if (!identical(item$endpoint, config$endpoint)) {
-        return(status("这段对话使用了其他接口。请切回原接口，或点「新对话」开始。"))
+        return(status("这段对话使用了其他接口。请切回原接口，或新建会话。"))
       }
       status("")
       request <- messages()
