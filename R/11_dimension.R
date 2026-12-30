@@ -178,16 +178,151 @@ dr_selection <- function(values, rule, k, target, standardized, noun) {
   list(k = k, rank = rank, table = tab, text = statement, brief = brief, count = count)
 }
 
-dr_scree <- function(selection) {
-  values <- selection$table$特征值
+# 上下两图共用序号，分别显示特征值和累计方差比例，避免双纵轴混读。
+dr_scree <- function(selection, target) {
+  tab <- selection$table
+  k <- selection$k
+  ticks <- tab$序号
+  if (nrow(tab) > 20) ticks <- unique(round(seq(1, nrow(tab), length.out = 10)))
+  pal <- .toolkit_palette
+  colors <- ifelse(tab$保留, pal$teal, "#9DACB1")
+  draw_panel <- function(values, upper, guide, title, subtitle, percent = FALSE) {
+    plot(tab$序号, values, type = "n", ylim = c(0, upper * 1.06),
+         axes = FALSE, xlab = "", ylab = "", yaxs = "i")
+    at <- if (percent) seq(0, 100, 25) else pretty(c(0, upper), n = 4)
+    axis(2, at, if (percent) paste0(at, "%") else at, las = 1, tick = FALSE, cex.axis = .9)
+    axis(1, ticks, tick = FALSE, cex.axis = .9)
+    abline(h = at, col = "#E4EAEA")
+    abline(h = guide, lty = 2, col = pal$amber)
+    graphics::lines(tab$序号, values, col = "#94A7AC", lwd = 1.6)
+    graphics::points(tab$序号, values, col = colors, pch = 19, cex = 1.1)
+    graphics::points(k, values[k], pch = 1, col = pal$teal, cex = 1.65)
+    graphics::mtext(title, side = 3, line = .7, adj = 0, font = 2, col = pal$teal)
+    graphics::mtext(subtitle, side = 3, line = .7, adj = 1, col = "#975913", cex = .86)
+  }
   exam_plot(function() {
-    plot(seq_along(values), values, type = "b", pch = 19, col = .toolkit_palette$blue,
-         ylim = c(0, max(values) * 1.07), bty = "l", xlab = "序号", ylab = "特征值", main = "碎石图")
-    abline(h = mean(values), lty = 2, col = .toolkit_palette$amber)
-    abline(v = selection$k + .5, lty = 3, col = .toolkit_palette$grey)
-    legend("topright", bty = "n", lty = c(2, 3), col = c(.toolkit_palette$amber, .toolkit_palette$grey),
-           legend = c(sprintf("平均特征值 %.4g", mean(values)), paste0("保留前 ", selection$k, " 项")))
-  })
+    par(mfrow = c(2, 1), mar = c(2.2, 3.5, 2.4, 1.2), mgp = c(2, .55, 0))
+    average <- mean(tab$特征值)
+    draw_panel(tab$特征值, max(tab$特征值), average,
+               sprintf("特征值 · 保留前 %d 项", k), sprintf("虚线为均值 %.4g", average))
+    draw_panel(tab$累计百分比, 100, target * 100,
+               sprintf("前 %d 项累计占 %.2f%%", k, tab$累计百分比[k]),
+               sprintf("虚线为目标 %g%%", target * 100), TRUE)
+  }, hint = selection$brief)
+}
+
+# 长标签优先保留变量名，截断后同名的标签用原列序号区分。
+dr_plot_labels <- function(labels, width = 18) {
+  short <- ifelse(nchar(labels, type = "width") > width, sub("（.*）$", "", labels), labels)
+  long <- nchar(short, type = "width") > width
+  if (any(long)) short[long] <- paste0(strtrim(short[long], width - 2), "…")
+  duplicate <- duplicated(short) | duplicated(short, fromLast = TRUE)
+  if (any(duplicate)) short[duplicate] <- paste0(which(duplicate), " ", short[duplicate])
+  short
+}
+
+# 只保留一轴时直接比较相关系数，正负方向与得分方程同步。
+pca_single_loading <- function(r, labels) {
+  show <- head(order(abs(r), decreasing = TRUE), 30L)
+  values <- r[show]
+  hint <- "向右表示与第一主成分正相关，向左表示负相关。条形越长，相关越强。"
+  if (length(r) > length(show)) hint <- paste0("按相关系数绝对值展示前 30 项。", hint)
+  exam_plot(function() {
+    pal <- .toolkit_palette
+    par(mar = c(3.5, 1, 2.5, 1))
+    rows <- rev(seq_along(values))
+    plot(NA, xlim = c(-1.95, 1.16), ylim = c(.4, length(rows) + .6),
+         axes = FALSE, xlab = "", ylab = "", main = "各指标与第一主成分的相关系数")
+    axis(1, at = seq(-1, 1, .5), tick = FALSE)
+    abline(v = seq(-1, 1, .5), col = "#DBE5E5")
+    abline(v = 0, col = pal$grey)
+    graphics::rect(0, rows - .25, values, rows + .25, border = NA,
+                   col = ifelse(values >= 0, pal$blue, pal$amber))
+    text(-1.12, rows, dr_plot_labels(labels)[show], adj = 1, cex = .85)
+    text(1.23, rows, sprintf("%.2f", values), adj = 1, cex = .85)
+  }, height = max(3.3, length(show) * .37 + 1.5), hint = hint)
+}
+
+# 只移动圆外的标签，箭头始终指向真实的相关载荷。近邻标签按纵坐标依次排开。
+pca_circle_labels <- function(x, y, labels, side) {
+  ids <- which(if (side == 1) x >= 0 else x < 0)
+  if (!length(ids)) return()
+  ids <- ids[order(y[ids])]
+  offset <- (seq_along(ids) - 1) * .145
+  base <- cummax(pmax(-1, y[ids] - offset))
+  pos <- pmin(base, 1 - max(offset)) + offset
+  graphics::segments(x[ids], y[ids], side * 1.09, pos, col = "#96ACB2", lty = 3)
+  text(side * 1.12, pos, labels[ids], adj = if (side == 1) 0 else 1, cex = .83)
+}
+
+pca_loading_plot <- function(C, labels, selection) {
+  if (selection$k == 1) return(pca_single_loading(C[, 1], labels))
+  plane <- C[, 1:2, drop = FALSE]
+  strength <- rowSums(plane^2)
+  show <- head(order(strength, decreasing = TRUE), 12L)
+  x <- plane[show, 1]
+  y <- plane[show, 2]
+  labs <- dr_plot_labels(labels, 14)[show]
+  axes <- sprintf("PC%d（%.1f%%）", 1:2, selection$table$贡献率百分比[1:2])
+  hint <- sprintf("前两个主成分共解释 %.2f%% 的总方差。箭头越长，这两个主成分对该指标的解释越充分。比较靠近圆周的箭头，方向相近表示正相关，方向相反表示负相关。",
+                  selection$table$累计百分比[2])
+  if (length(labels) > length(show)) hint <- paste0(hint, "按这两个主成分的解释比例标注前 12 项，其余用灰点表示。")
+  exam_plot(function() {
+    pal <- .toolkit_palette
+    par(mar = c(2.9, 2.7, .6, .6), mgp = c(1.6, .45, 0))
+    plot(NA, xlim = c(-1.86, 1.86), ylim = c(-1.08, 1.08), asp = 1,
+         axes = FALSE, xlab = axes[1], ylab = axes[2])
+    ticks <- seq(-1, 1, .5)
+    axis(1, ticks, tick = FALSE, cex.axis = .82)
+    axis(2, ticks, tick = FALSE, las = 1, cex.axis = .82)
+    theta <- seq(0, 2 * pi, length.out = 361)
+    graphics::lines(cos(theta), sin(theta), col = "#94ABA9", lwd = 1.3)
+    graphics::lines(.5 * cos(theta), .5 * sin(theta), col = "#DBE5E5", lty = 2)
+    graphics::segments(c(-1, 0), c(0, -1), c(1, 0), c(0, 1), col = "#AFBFC4")
+    if (nrow(plane) > length(show)) graphics::points(plane[-show, , drop = FALSE], pch = 16, col = "#AAB8BA")
+    pca_circle_labels(x, y, labs, -1)
+    pca_circle_labels(x, y, labs, 1)
+    nonzero <- strength[show] > .001
+    if (any(nonzero)) arrows(0, 0, x[nonzero], y[nonzero], length = .07, angle = 22,
+                             lwd = 1.6, col = pal$teal)
+    if (any(!nonzero)) graphics::points(x[!nonzero], y[!nonzero], pch = 16, col = pal$teal)
+  }, hint = hint)
+}
+
+# 每张图最多排九个指标。标准化便于比较不同量纲的偏态和尾部。
+dr_qq_page <- function(x, labels) {
+  force(labels)
+  n <- ncol(x)
+  cols <- if (n <= 4) min(2, n) else 3L
+  rows <- ceiling(n / cols)
+  expected <- stats::qnorm(stats::ppoints(nrow(x)))
+  hint <- "横轴为标准正态分布的理论分位数，纵轴为各指标的标准化观测值。点越贴近斜线，分布越接近正态。留意两端有无持续偏离。"
+  exam_plot(function() {
+    pal <- .toolkit_palette
+    par(mfrow = c(rows, cols), mar = c(2.1, 2.6, 2.2, .6), mgp = c(1, .4, 0),
+        tcl = -.2, cex = .88, las = 1)
+    for (j in seq_len(n)) {
+      values <- sort(as.numeric(scale(x[, j])))
+      plot(expected, values, type = "n", bty = "l", xlab = "", ylab = "",
+           col.axis = pal$grey, cex.axis = .86)
+      abline(a = 0, b = 1, col = pal$amber, lwd = 1.5)
+      graphics::points(expected, values, pch = 16, cex = .65, col = adjustcolor(pal$blue, .65))
+      graphics::mtext(labels[j], side = 3, line = .55, font = 2, cex = .9)
+    }
+  }, width = if (cols == 1) 4.3 else 8.4, height = max(3.2, rows * 2.65), hint = hint)
+}
+
+dr_qq_plots <- function(d) {
+  if (is.null(d$x)) return(list())
+  pages <- list()
+  for (start in seq(1L, ncol(d$x), by = 9L)) {
+    end <- min(start + 8L, ncol(d$x))
+    title <- "正态 Q–Q 图"
+    if (ncol(d$x) > 9L) title <- sprintf("%s · 第 %d–%d 项", title, start, end)
+    index <- start:end
+    pages[[title]] <- dr_qq_page(d$x[, index, drop = FALSE], dr_plot_labels(d$labels)[index])
+  }
+  pages
 }
 
 dr_equations <- function(coefs, terms) {
@@ -337,7 +472,7 @@ pca_geometry <- function(d, A, axes, z, weights) {
                                   col = c(.toolkit_palette$blue, .toolkit_palette$amber)[j])
       }
       legend("topright", c("PC1", "PC2"), col = c(.toolkit_palette$blue, .toolkit_palette$amber), lwd = 2, bty = "n")
-    })
+    }, hint = "蓝色箭头沿第一主轴，点在这个方向上投影的方差最大。橙色箭头沿与它垂直的第二主轴。")
   }
   list(tables = tables, plots = plots, text = note)
 }
@@ -441,7 +576,7 @@ pca_ridge <- function(X, y, ridge_lambda, ridge_max, ridge_step) {
             xlab = "岭参数", ylab = "原量纲系数", main = "岭迹图")
     abline(h = 0, v = grid[best], lty = 3)
     if (ncol(X) <= 12) legend("topright", colnames(X), col = cols, lty = 1, bty = "n")
-  })
+  }, hint = "沿横轴向右看各系数何时趋于稳定。竖虚线标出广义交叉验证误差最小的岭参数。")
   text <- sprintf("岭回归取指定岭参数 λ = %g 时，样本内 R² = %.4f。按广义交叉验证（GCV）准则，λ = %g 时 GCV 最小，对应 R² = %.4f。", ridge_lambda, ridge_r2[manual], grid[best], ridge_r2[best])
   if (grid[best] == ridge_max) text <- paste0(text, "该最小值落在当前搜索上界，可适当调高上限继续观察。")
   list(path = path, predicted = predicted, comparison = comparison, plot = plot, text = text)
@@ -535,6 +670,8 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
     text <- c(text, paste0("按组别比较主成分得分，", shown_groups))
     brief <- c(if (length(drop_vars)) brief["删项对照"], 分组比较 = comparison)
   }
+  score_hint <- if (sel$k == 1L) "箱内横线是得分中位数，箱体覆盖中间一半的得分。" else
+    "每个点代表一条记录。两个点越近，它们在前两个主成分上的得分越相似。"
   plot_scores <- exam_plot(function() {
     cols <- grDevices::hcl.colors(nlevels(group_id), "Dark 3")
     if (sel$k == 1) {
@@ -546,7 +683,7 @@ pca_individuals <- function(d, axes, z, sel, A, group, drop_vars) {
       abline(h = 0, v = 0, lty = 3)
       if (!is.null(group)) legend("topright", levels(group_id), col = cols, pch = 16, bty = "n", ncol = ceiling(length(cols) / 10))
     }
-  })
+  }, hint = score_hint)
   list(tables = tables, plots = list(得分分布 = plot_scores), text = text, scores = scores, brief = brief)
 }
 
@@ -614,7 +751,7 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
   basis_name <- if (standardized) "相关阵" else "协方差阵"
   brief <- c(适用性 = dr_brief_test(d, diag_res), 保留个数 = paste0(basis_name, "中", sel$brief),
              成分含义 = axis_report$brief)
-  plots <- list(碎石图 = dr_scree(sel))
+  plots <- list(碎石图 = dr_scree(sel, target))
   z <- NULL
   scores <- NULL
   if (!is.null(d$x)) {
@@ -650,6 +787,9 @@ run_pca <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
     notes <- c(notes, reg$text)
     brief["主成分回归"] <- reg$brief
   }
+  loading_name <- if (sel$k == 1L) "第一主成分载荷" else "变量相关圆"
+  plots[[loading_name]] <- pca_loading_plot(axes$C, d$labels, sel)
+  plots <- c(plots, dr_qq_plots(d))
   meta <- list(n = d$n, k = sel$k, y = y, kmo = if (diag_res$singular) NA_real_ else tables$适用性检验$KMO,
                explained = sel$table$累计百分比[sel$k], brief = brief)
   new_exam_res("pca", if (is.null(y)) "主成分分析与综合评价" else "主成分分析与主成分回归",

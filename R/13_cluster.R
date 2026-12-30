@@ -583,6 +583,7 @@
   }
   list(tables = list(各类原始均值 = by_group, 各类分析尺度中心 = .cl_matrix_table(centers, "类别"),
                      各指标概况 = stats, 单例并入代价 = delta),
+       contrasts = contrasts[, sds > 0, drop = FALSE],
        short = short,
        report = paste("各类的主要特征如下，括号内为该类均值偏离全样本均值的幅度（以全样本标准差为单位）。", paste(report, collapse = "\n"), sep = "\n"))
 }
@@ -796,21 +797,157 @@
   }
 }
 
-.cl_plots <- function(z, trees, main, grid) {
+## 同一类内按轮廓系数从高到低排列，单例在零点标出，避免空白被误解为缺失。
+.cl_silhouette_plot <- function(group, sil, labels) {
+  pal <- .toolkit_palette
+  sizes <- tabulate(group)
+  n <- length(group)
+  k <- length(sizes)
+  order_id <- order(group, -sil)
+  value <- sil[order_id]
+  membership <- group[order_id]
+  show_names <- n <= 20L && max(nchar(labels, type = "width")) <= min(22, 3 * graphics::par("din")[1])
+  name_width <- if (show_names) max(graphics::strwidth(labels, units = "inches", cex = .88)) + .15 else 0
+  graphics::par(mai = c(.45, .96 + name_width, .56, .27))
+
+  # 保持每条等高，小类上下留白，给类别和数量留出空间。
+  gap <- max(.5, n / 50)
+  height <- pmax(sizes, n / 13) + gap
+  centers <- sum(height) - cumsum(height) + height / 2
+  within_group <- seq_len(n) - rep(cumsum(sizes) - sizes, sizes)
+  y <- centers[membership] + (sizes[membership] + 1) / 2 - within_group
+  left <- min(-.2, floor(5 * min(value)) / 5)
+  ticks <- seq(left, 1, by = .2)
+  graphics::plot.new()
+  graphics::plot.window(c(left, 1), c(0, sum(height)), xaxs = "i", yaxs = "i")
+  graphics::axis(1, at = ticks, labels = sprintf("%.1f", ticks), tick = FALSE, line = -.55, col.axis = pal$grey)
+  graphics::abline(v = ticks, col = grDevices::adjustcolor(pal$grey, .15))
+  bar_color <- ifelse(value < 0, pal$red, c(pal$blue, pal$teal)[1L + (membership - 1L) %% 2L])
+  # 密集横条不留亚像素间隙，避免位图出现条纹。
+  half <- if (sum(height) > 80) .5 else .44
+  graphics::rect(0, y - half, value, y + half, col = bar_color, border = NA)
+  graphics::abline(v = 0, col = pal$grey, lwd = 1.4)
+  graphics::abline(v = mean(value), col = pal$amber, lty = 2, lwd = 2)
+  at_zero <- value == 0
+  graphics::points(value[at_zero], y[at_zero], pch = 16, col = pal$grey, cex = .8)
+  heading <- sprintf("平均轮廓系数 %.3f（虚线）    负值 %d / %d", mean(value), sum(value < 0), n)
+  graphics::mtext(heading, side = 3, line = .7, font = 2, at = graphics::grconvertX(.5, "ndc"), xpd = NA)
+
+  group_labels <- sprintf("第 %d 类\nn = %d", seq_len(k), sizes)
+  group_labels[sizes == 1L] <- sprintf("第 %d 类\n单例", which(sizes == 1L))
+  label_rows <- seq(1L, k, by = ceiling(k / 18))
+  label_gap <- min(-diff(centers[label_rows])) * graphics::par("pin")[2] / sum(height)
+  if (label_gap < .38) group_labels <- sprintf("第 %d 类", seq_len(k))
+  graphics::text(graphics::grconvertX(.46, from = "inches"), centers[label_rows],
+                 group_labels[label_rows], xpd = NA, cex = .88, col = pal$grey)
+  if (show_names) {
+    graphics::text(left, y, labels[order_id], pos = 2, xpd = NA, cex = .88)
+  }
+}
+
+.cl_silhouette_hint <- function(sil, group, references) {
+  example <- if (any(sil < 0)) {
+    i <- which.min(sil)
+    sprintf("红色横条表示该对象到另一类的平均距离更短，本次最低值为 %.3f（%s）。", sil[i], references[i])
+  } else "系数接近 0 时，到本类和最近的另一类的平均距离相近。"
+  single <- if (any(tabulate(group) == 1L)) "，单独成类时按约定记为 0"
+  paste0("轮廓系数越接近 1，归类越明确", single, "。", example)
+}
+
+## Gower 距离中的数字编码名义变量已转成因子，仅对有变异的数值列计算均值差。
+.cl_gower_contrasts <- function(raw, group) {
+  include <- vapply(raw, function(x) is.numeric(x) && stats::sd(x) > 0, logical(1))
+  if (!any(include)) return(NULL)
+  .cl_centers(scale(raw[, include, drop = FALSE]), group)
+}
+
+.cl_profile_heatmap <- function(contrasts, sizes) {
+  pal <- .toolkit_palette
+  cols <- nrow(contrasts)
+  rows <- ncol(contrasts)
+  labels <- colnames(contrasts)
+  # 长变量名保留首尾，便于区分同一指标在不同时间点的后缀。
+  budget <- if (cols <= 4L) 5 else 3.6
+  limit <- max(12L, min(32L, floor(budget * graphics::par("din")[1])))
+  long <- labels[nchar(labels, type = "width") > limit]
+  if (length(long)) {
+    suffix <- substring(long, nchar(long) - 3L)
+    prefix <- strtrim(long, limit - nchar(suffix, type = "width") - 2L)
+    labels[labels %in% long] <- paste0(prefix, "…", suffix)
+  }
+  margin <- max(graphics::strwidth(labels, units = "inches", cex = .92)) + .18
+  graphics::par(mai = c(.68, margin, .65, .15))
+  graphics::plot.new()
+  graphics::plot.window(c(.5, cols + .5), c(.5, rows + .5), xaxs = "i", yaxs = "i")
+  graphics::text(.5, rows:1L, labels, pos = 2, xpd = NA, cex = .92)
+  cell_width <- graphics::par("pin")[1] / cols
+  header <- if (cell_width > .58) sprintf("第 %s 类\nn = %d", rownames(contrasts), sizes) else rownames(contrasts)
+  graphics::text(seq_len(cols), rows + .5, header, pos = 3, xpd = NA, cex = .9)
+
+  # 颜色围绕全样本均值对称，数值保留原始指标的方向和偏离幅度。
+  values <- as.vector(contrasts)
+  span <- max(1, abs(values))
+  palette <- grDevices::colorRampPalette(c(pal$red, "white", pal$blue))(201L)
+  fill <- palette[101L + round(100 * values / span)]
+  x <- rep(seq_len(cols), rows)
+  y <- rep(rows:1L, each = cols)
+  graphics::rect(x - .5, y - .5, x + .5, y + .5, col = fill, border = "white", lwd = 2)
+  numbers <- ifelse(abs(values) < .005, "0.00", sprintf("%+.2f", values))
+  if (cell_width < .45) numbers <- ifelse(abs(values) < .05, "0.0", sprintf("%+.1f", values))
+  text_size <- min(.95, .91 * cell_width / max(graphics::strwidth(numbers, units = "inches")))
+  ink <- ifelse(abs(values) / span > .65, "white", "#17282D")
+  if (text_size >= .65) graphics::text(x, y, numbers, col = ink, cex = text_size)
+  graphics::mtext("类均值与全样本均值之差（单位为标准差）", side = 1, line = 1,
+                  at = graphics::grconvertX(.5, "ndc"), xpd = NA)
+}
+
+.cl_profile_plot <- function(contrasts, sizes, mixed) {
+  if (!length(contrasts)) return(NULL)
+  hint <- "沿每一行比较各类，蓝色表示高于全样本均值，红色表示低于全样本均值。"
+  if (mixed) hint <- paste0(hint, "图中只比较数值指标。")
+  # 只在维度较多时筛选显示项，标准化始终使用全部有效观测。
+  if (nrow(contrasts) > 10L) {
+    keep <- sort(utils::head(order(sizes, decreasing = TRUE), 10L))
+    contrasts <- contrasts[keep, , drop = FALSE]
+    sizes <- sizes[keep]
+    hint <- paste0(hint, "图中列出样本数最多的 10 类。")
+  }
+  if (ncol(contrasts) > 20L) {
+    spread <- apply(contrasts, 2, function(x) diff(range(x)))
+    contrasts <- contrasts[, utils::head(order(spread, decreasing = TRUE), 20L), drop = FALSE]
+    hint <- paste0(hint, "图中列出标准化后类间均值极差最大的 20 项。")
+  }
+  peak <- arrayInd(which.max(abs(contrasts)), dim(contrasts))
+  delta <- contrasts[peak]
+  if (abs(delta) >= .005) {
+    label <- .space_before_label(colnames(contrasts)[peak[2]])
+    hint <- paste0(hint, sprintf("第 %s 类的%s比全样本均值%s %.2f 个标准差。",
+                               rownames(contrasts)[peak[1]], sub("([A-Za-z0-9])$", "\\1 ", label),
+                               if (delta > 0) "高" else "低", abs(delta)))
+  }
+  exam_plot(function() .cl_profile_heatmap(contrasts, sizes),
+            width = max(7.4, 3.2 + nrow(contrasts) * .75),
+            height = max(3.1, 1.4 + ncol(contrasts) * .43), hint = hint)
+}
+
+.cl_plots <- function(z, trees, main, grid, sil, contrasts) {
   plots <- list()
   for (key in names(trees)) {
     draw <- local({
       method <- key
       function() .cl_tree_plot(trees[[method]], method, max(main))
     })
-    plots[[paste0("谱系图 · ", .cl_linkage[[key]])]] <- exam_plot(draw)
+    plots[[paste0("谱系图 · ", .cl_linkage[[key]])]] <- exam_plot(draw,
+      hint = "从下往上看各类的合并过程。两次合并之间的高度差很大时，可以考虑在这段间隔内切分。")
   }
   if (!is.null(z$s)) {
     draw <- function() .cl_heatmap(z$s, trees[[1]]$order)
-    plots$变量相似系数 <- exam_plot(draw, width = 7.5, height = 7)
+    plots$变量相似系数 <- exam_plot(draw, width = 7.5, height = 7,
+      hint = "指标按聚类顺序排列。沿对角线寻找成片的高相似系数，观察哪些指标可以归为一类。")
   }
   if (!is.null(z$x) && ncol(z$x) > 1L && any(apply(z$x, 2, stats::sd) > 0)) {
-    plots$主结果分布 <- exam_plot(function() .cl_scatter(z$x, main))
+    plots$主结果分布 <- exam_plot(function() .cl_scatter(z$x, main),
+      hint = "颜色代表本次分组。先找各类聚集的位置，再看哪些类在图上有重叠。")
   }
   if (!is.null(grid)) {
     draw <- function() {
@@ -819,8 +956,17 @@
                      xlab = "类别数 K", ylab = "类内平方和", main = "K 均值法的肘部图", bty = "l")
       graphics::abline(v = max(main), lty = 2, col = .toolkit_palette$amber)
     }
-    plots$肘部图 <- exam_plot(draw)
+    plots$肘部图 <- exam_plot(draw,
+      hint = "看类内平方和在哪个位置由快速下降转为平缓。虚线是本次选定的类数。")
   }
+  if (all(is.finite(sil)) && max(z$d) > 0) {
+    plots$轮廓系数图 <- exam_plot(function() .cl_silhouette_plot(main, sil, z$labels),
+                                  height = min(10, max(5, max(main) * .65 + 1)),
+                                  hint = .cl_silhouette_hint(sil, main, z$references))
+  }
+  mixed <- z$target == "Q" && z$metric == .cl_distance[["gower"]]
+  if (mixed) contrasts <- .cl_gower_contrasts(z$raw, main)
+  plots$各类特征热图 <- .cl_profile_plot(contrasts, tabulate(main), mixed)
   plots
 }
 
@@ -1055,7 +1201,7 @@ run_cluster <- function(data, vars, id_col = NULL, target = "Q", strategy = NULL
   tables <- .cl_tables(z, main, sil, hierarchy, km, grid, initial, trace, sensitivity, groups, comp)
   tables <- append(tables, profile$tables, after = 2L)
   if (target == "Q") tables <- c(tables, .cl_pair(z, pair_rows, distance, power))
-  plots <- .cl_plots(z, hierarchy$trees, main, grid)
+  plots <- .cl_plots(z, hierarchy$trees, main, grid, sil, profile$contrasts)
 
   title <- if (target == "Q") "Q 型聚类" else "R 型聚类"
   setup <- .cl_design(z, args, detail = TRUE)

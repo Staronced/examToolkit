@@ -39,6 +39,41 @@ logistic <- run_classify(survey, "bmi3", group = "sex", method = "logistic")
 stopifnot(grepl("obese 与参考组 normal 相比", exam_brief(logistic)[["优势比"]], fixed = TRUE),
           grepl("I(bmi3 = obese)", exam_fragments(logistic)[["Logistic 方程"]], fixed = TRUE))
 
+# 给定相关阵时没有个体观测。保留一轴时，应只画这一轴的载荷。
+one <- run_pca(x, names(x), k = 1)
+matrix_fit <- run_pca(as.data.frame(cor(x)), names(x), input_type = "cor", k = 2)
+oblique <- run_fa(x, names(x), k = 2, rotation = "promax", h2_limit = .5)
+stopifnot("第一主成分载荷" %in% names(one$plots), !"变量相关圆" %in% names(one$plots),
+          "变量相关圆" %in% names(matrix_fit$plots), !"正态 Q–Q 图" %in% names(matrix_fit$plots),
+          all(c("变量相关圆", "正态 Q–Q 图") %in% names(pca$plots)),
+          all(c("载荷热图", "各指标共同度", "正态 Q–Q 图") %in% names(fa$plots)),
+          all(c("轮廓系数图", "各类特征热图") %in% names(cl$plots)),
+          "混淆矩阵" %in% names(da$plots), "混淆矩阵" %in% names(bayes$plots),
+          "预测概率分布" %in% names(logistic$plots))
+below <- sum(diag(oblique$models$rotation$common) < .5)
+stopifnot(grepl(paste(below, "项指标低于界值"), attr(oblique$plots$各指标共同度, "hint"), fixed = TRUE))
+
+# 使用包内的 S3 绘图方法，捕捉延迟求值和命名空间遗漏。
+render_chart <- function(res, key) {
+  path <- tempfile(fileext = ".png")
+  on.exit(unlink(path))
+  size <- round(attr(res$plots[[key]], "size") * 120)
+  grDevices::png(path, width = size[1], height = size[2], res = 120)
+  tryCatch(plot(res, which = key), finally = grDevices::dev.off())
+  stopifnot(file.size(path) > 0L)
+}
+table_groups <- getFromNamespace("exam_table_groups", "examToolkit")
+for (fit in list(pca, one, matrix_fit, fa, oblique, cl, da, bayes, logistic)) {
+  keys <- names(fit$tables)
+  groups <- table_groups(keys, fit$module)
+  stopifnot(length(groups) == length(keys), all(nzchar(groups)),
+            identical(rev(groups), table_groups(rev(keys), fit$module)))
+  for (key in names(fit$plots)) {
+    stopifnot(is.character(attr(fit$plots[[key]], "hint")))
+    if (capabilities("png")) render_chart(fit, key)
+  }
+}
+
 # 答案中的称呼、计数和行号要与原始数据对应。并列最高分按未舍入得分判断。
 brief <- exam_brief(pca)
 winner <- which.max(pca$tables$个体得分$PC1)

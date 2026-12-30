@@ -64,6 +64,38 @@
   simple_effects_group_by_time = "简单效应（同一时点比较各组）"
 )
 
+# 按查表用途归类。只返回每张表的组名，保留原表键和顺序供切换、问答引用。
+exam_table_groups <- function(fields, module) {
+  patterns <- switch(module,
+    pca = c(得分与排名 = "个体得分|分组得分|得分协方差|排名|综合权重",
+            数据与检验 = "描述统计|适用性|分析尺度|多元正态|行号对照",
+            矩阵与变换 = "^(偏?相关阵|协方差阵|离差阵|矩阵)|线性组合|组合权重|二维旋转",
+            回归对照 = "回归|含结局"),
+    fa = c(因子得分 = "得分",
+           数据与检验 = "描述统计|适用性|^偏?相关阵|行号对照",
+           提取与拟合 = "特征值|提取|迭代|约化|拟合|平行分析",
+           旋转与矩阵 = "旋转|因子相关|结构载荷|共同部分|再生|残差"),
+    cluster = c(方法比较 = "方法|类数比较|敏感性",
+                聚类过程 = "合并|平方和|损失|初始|修改",
+                距离与相似性 = "距离|邻|直径|相似|坐标|复算|行号对照"),
+    da = c(个案判别 = "个案|待判|后验|行号对照",
+           分组与检验 = "先验|协方差|均值向量|距离检验|分布诊断",
+           指标筛选 = "单指标|进出|入选|剔除|指标组合",
+           判别函数 = "典则|^LDA|^QDA|距离差函数"),
+    classify = c(判别规则 = "权重|条件概率|Logistic"),
+    hw1 = c(变量筛选 = "drop1|backward|comparison|selection|subsets",
+            描述与相关 = "descriptive|correlation|partial_cor"),
+    hw2 = c(影响点 = "thresholds|flagged|influential|sensitivity|删点|all_obs",
+            模型调整 = "robust|wls|ridge"),
+    hw3_glm_ancova = , hw4_ancova = c(斜率与系数 = "parallelism|slopes|coefficients|模型系数",
+                                       组间比较 = "^adjusted|effect_compare|分层组间差"),
+    character()
+  )
+  groups <- rep("主要结果", length(fields))
+  for (name in names(patterns)) groups[grepl(patterns[[name]], fields)] <- name
+  groups
+}
+
 .label_for <- function(nm) {
   if (nm %in% names(.table_cn_labels)) paste0(.table_cn_labels[[nm]], " [", nm, "]") else nm
 }
@@ -917,7 +949,7 @@ exam_server <- function(input, output, session) {
     tags$pre(id = "code_text_block", class = "code-pre", r$call_code)
   })
 
-  # 按题目搜索并切换单张表，避免加载几十个表格后再滚动找数。
+  # 目录按用途分组，原表键仍然交给 Shiny 和问答浮窗。一次只绘制选中的表。
   table_names <- reactive({
     tables <- live_result()$tables
     valid <- vapply(tables, function(tab) is.data.frame(tab) && nrow(tab) > 0, logical(1))
@@ -926,25 +958,55 @@ exam_server <- function(input, output, session) {
   output$tables_ui <- renderUI({
     if (!up_to_date()) return(p("运行分析后可在这里查阅统计表。"))
     fields <- table_names()
+    if (!length(fields)) return(p("本次分析没有统计表。"))
     labels <- vapply(fields, function(key) {
       if (key %in% names(.table_cn_labels)) .table_cn_labels[[key]] else exam_table_titles(key)
     }, character(1))
-    titles <- sprintf("%02d   %s", seq_along(labels), labels)
-    div(class = "table-switch",
-      .sel("table_choice", "查找统计表", setNames(fields, titles), selected = fields[1]),
-      actionButton("table_prev", "上一张", class = "btn-soft"),
-      actionButton("table_next", "下一张", class = "btn-soft"),
-      tags$button(id = "ask-table", type = "button", class = "btn btn-soft", "问这张表"),
-      selectInput("table_digits", "有效数字", c(3, 4, 6, "原值" = 0), selected = 4, width = "88px"))
+    groups <- exam_table_groups(fields, live_result()$module)
+    # 重算时保留仍然存在的表和精度，切表本身不触发目录重建。
+    selected <- match(shiny::isolate(input$table_choice), fields, nomatch = 1L)
+    if (!length(selected)) selected <- 1L
+    digits <- shiny::isolate(input$table_digits)
+    if (!length(digits)) digits <- 4L
+    directory <- lapply(unique(groups), function(group) {
+      items <- lapply(which(groups == group), function(i) {
+        tags$label(class = "table-link",
+          tags$input(type = "radio", name = "table_choice", value = fields[i],
+                     checked = if (i == selected) "checked"),
+          span(labels[i]))
+      })
+      div(class = "table-group", span(class = "table-category", group),
+          div(class = "table-links", items))
+    })
+    step <- function(delta, label, glyph) {
+      tags$button(type = "button", class = "btn-soft", title = label, "aria-label" = label,
+                  "data-table-step" = delta, icon(glyph))
+    }
+    tagList(
+      div(class = "table-search",
+          tags$strong(sprintf("共 %d 张表", length(fields))),
+          tags$input(type = "search", class = "table-filter", autocomplete = "off",
+                     placeholder = "查找表名", "aria-label" = "查找表名")),
+      div(id = "table_choice", class = "shiny-input-radiogroup", role = "radiogroup",
+          "aria-label" = "统计表目录", directory,
+          p(class = "table-empty", hidden = NA, "没有匹配的统计表。")),
+      div(class = "table-switch",
+          div(class = "table-title",
+              step(-1, "上一张", "chevron-left"), step(1, "下一张", "chevron-right"),
+              tags$strong("aria-live" = "polite", labels[selected])),
+          div(id = "table_digits", class = "shiny-input-radiogroup", role = "radiogroup",
+              "aria-label" = "有效数字", span("有效数字"),
+              lapply(c(3, 4, 6, 0), function(n) {
+                tags$label(class = "table-link",
+                  tags$input(type = "radio", name = "table_digits", value = n,
+                             checked = if (n == digits) "checked"),
+                  span(if (n == 0L) "原值" else n))
+              })),
+          tags$button(id = "ask-table", type = "button", class = "btn btn-soft", "问这张表"))
+    )
   })
-  change_table <- function(delta) {
-    choices <- table_names()
-    pos <- match(req(input$table_choice), choices)
-    if (is.na(pos)) return()
-    updateSelectizeInput(session, "table_choice", selected = choices[(pos - 1L + delta) %% length(choices) + 1L])
-  }
-  observeEvent(input$table_prev, change_table(-1L))
-  observeEvent(input$table_next, change_table(1L))
+  # 运行完成就换好目录，避免刚打开页签时仍能点到上一题的表名。
+  outputOptions(output, "tables_ui", suspendWhenHidden = FALSE)
   output$result_table <- renderDT({
     if (!up_to_date()) return(NULL)
     field <- req(input$table_choice)
@@ -966,6 +1028,9 @@ exam_server <- function(input, output, session) {
       }
     }
     df <- format_display_table(df)
+    for (i in which(vapply(df, is.logical, logical(1)))) {
+      df[[i]] <- ifelse(df[[i]], "是", "否")
+    }
     digits <- as.integer(req(input$table_digits))
     if (digits) {
       for (i in which(vapply(df, is.double, logical(1)))) df[[i]] <- signif(df[[i]], digits)
@@ -989,27 +1054,38 @@ exam_server <- function(input, output, session) {
     if (!up_to_date()) return(p("运行分析后，这里会显示图形。点图右上角的图标可以放大。", class = "text-muted"))
     ps <- r$plots
     if (!length(ps)) return(p("本次分析没有图形。", class = "text-muted"))
-    ui_list <- list()
+    ui_list <- jumps <- list()
     for (nm in names(ps)) {
       img_id <- paste0("img_", r$module, "_", match(nm, names(ps)))
+      hint <- attr(ps[[nm]], "hint", exact = TRUE)
+      title <- if (nm %in% names(.plot_cn_labels)) .plot_cn_labels[[nm]] else nm
+      jumps[[length(jumps) + 1L]] <- tags$button(type = "button", class = "btn-soft",
+                                                "data-plot-target" = img_id, title)
       local({
         label <- nm
         current <- r
+        alt_text <- paste(c(title, hint), collapse = "。")
         # 固定 R 绘图设备的物理尺寸，窄面板只缩放显示，防止多联图的边距占满设备。
         size <- round(120 * attr(ps[[nm]], "size"))
         output[[img_id]] <- renderPlot({
           plot(current, which = label)
-        }, width = size[1], height = size[2], res = 120, alt = label)
+        }, width = size[1], height = size[2], res = 120, alt = alt_text)
       })
       ui_list[[length(ui_list) + 1L]] <- box(
-        title = if (nm %in% names(.plot_cn_labels)) .plot_cn_labels[[nm]] else nm,
+        title = title,
         width = 12,
         status = "info",
         maximizable = TRUE,
-        div(class = "plot-center text-center", plotOutput(img_id, height = "auto"))
+        div(class = "plot-center text-center", plotOutput(img_id, height = "auto")),
+        if (length(hint)) p(class = "plot-hint", hint)
       )
     }
-    fluidRow(ui_list)
+    tagList(
+      if (length(ps) > 1L) div(class = "plot-jumps", jumps,
+        tags$button(type = "button", class = "btn-soft result-top", title = "返回页签",
+                    "aria-label" = "返回页签", icon("arrow-up"))),
+      fluidRow(ui_list)
+    )
   })
 
   output$thresholds_banner_ui <- renderUI({

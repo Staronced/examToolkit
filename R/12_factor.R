@@ -276,27 +276,74 @@ fa_parallel_check <- function(d, reps, seed) {
     tables$平行分析警告 <- data.frame(提示 = unique(warnings))
     note <- paste0(note, "部分随机模拟出现估计警告，详情见平行分析警告表。")
   }
+  attr(draw, "hint") <- suggestion
   list(tables = tables, plots = list(平行分析 = draw), text = note)
 }
 
-fa_loading_plot <- function(pattern) {
-  if (nrow(pattern) > 60 || ncol(pattern) > 18) return(NULL)
+# 两个面板共享颜色标尺和指标顺序，突出达到本题载荷界值的数字。
+fa_loading_plot <- function(initial, pattern, labels, rotation, cutoff) {
+  p <- nrow(pattern)
+  k <- ncol(pattern)
+  if (p > 60 || k > 18) return(NULL)
+  compare <- rotation != "none" && k <= 5
+  title <- switch(rotation, none = "未旋转载荷", promax = "斜交旋转后 · 模式载荷", varimax = "正交旋转后")
+  extent <- max(1, abs(pattern), if (compare) abs(initial))
+  hint <- sprintf("蓝色为正，橙色为负，粗体表示载荷绝对值达到 %g。", cutoff)
+  if (compare) {
+    cross <- function(m) sum(rowSums(abs(m) >= cutoff) > 1L)
+    hint <- paste0(hint, sprintf("同时在多个因子上达标的指标，旋转前有 %d 项，旋转后有 %d 项。", cross(initial), cross(pattern)))
+  }
+  if (rotation == "promax") hint <- paste0(hint, "指标和因子的相关系数见“结构载荷”表。")
   exam_plot(function() {
-    par(mar = c(3, min(14, 1 + max(nchar(rownames(pattern), type = "width")) * .55), 3, 1))
-    cols <- colorRampPalette(c(.toolkit_palette$amber, "white", .toolkit_palette$blue))(101)
-    extent <- max(1, abs(pattern))
-    ord <- rev(seq_len(nrow(pattern)))
-    image(seq_len(ncol(pattern)), seq_len(nrow(pattern)), t(pattern[ord, , drop = FALSE]),
-          col = cols, zlim = c(-extent, extent), axes = FALSE, xlab = "", ylab = "",
-          main = "因子载荷（蓝为正，橙为负）")
-    axis(1, at = seq_len(ncol(pattern)), labels = colnames(pattern), tick = FALSE)
-    axis(2, at = seq_len(nrow(pattern)), labels = rownames(pattern)[ord], tick = FALSE, las = 1, cex.axis = .85)
-    for (j in seq_len(ncol(pattern))) {
-      values <- pattern[ord, j]
-      text(j, seq_along(values), sprintf("%.2f", values), cex = .8,
-           col = ifelse(values > .65 * extent, "white", "#222222"))
+    pal <- .toolkit_palette
+    cols <- colorRampPalette(c(pal$amber, "white", pal$blue))(101)
+    rows <- rev(seq_len(p))
+    labs <- dr_plot_labels(labels, if (compare) 14 else 20)
+    margin <- max(2.5, 1 + max(nchar(labs, type = "width")) * .43)
+    par(mar = c(2.4, margin, 2.7, .6), mgp = c(2, .55, 0))
+    draw <- function(m, heading) {
+      image(seq_len(k), seq_len(p), t(m[rows, , drop = FALSE]),
+            col = cols, zlim = c(-extent, extent), axes = FALSE, xlab = "", ylab = "")
+      graphics::mtext(heading, 3, line = .85, font = 2)
+      axis(1, at = seq_len(k), labels = colnames(m), tick = FALSE, cex.axis = .88)
+      axis(2, at = seq_len(p), labels = labs[rows], tick = FALSE, las = 1, cex.axis = .84)
+      abline(h = seq_len(p) - .5, v = seq_len(k) - .5, col = "white")
+      for (j in seq_len(k)) {
+        values <- m[rows, j]
+        strong <- abs(values) >= cutoff
+        ink <- ifelse(values > .60 * extent, "white", ifelse(strong, "#12262A", "#5A6B70"))
+        text(j, seq_len(p), sprintf("%.2f", values), cex = if (k > 12) .63 else .84,
+             col = ink, font = ifelse(strong, 2, 1))
+      }
     }
-  }, height = max(5.5, nrow(pattern) * .32 + 1.6))
+    if (compare) {
+      par(mfrow = c(1, 2))
+      draw(initial, "旋转前")
+    }
+    draw(pattern, title)
+  }, width = if (compare || k > 10) 9.6 else 8.4, height = max(3.6, p * .38 + 1.5), hint = hint)
+}
+
+fa_common_plot <- function(h2, labels, limit) {
+  # 斜交旋转下用共同部分的对角元，保留因子间的协方差贡献。
+  ord <- order(h2)
+  if (length(ord) > 60) return(NULL)
+  values <- h2[ord]
+  rows <- seq_along(values)
+  hint <- sprintf("彩色部分是公因子解释的方差比例，灰色部分是特殊方差。虚线为共同度界值 %g，%d 项指标低于界值。", limit, sum(h2 < limit))
+  exam_plot(function() {
+    pal <- .toolkit_palette
+    par(mar = c(2.6, .5, 1, .6))
+    plot(NA, xlim = c(-.40, 1.13), ylim = c(.5, length(rows) + .5),
+         axes = FALSE, xlab = "", ylab = "", yaxs = "i")
+    axis(1, seq(0, 1, .25), paste0(seq(0, 100, 25), "%"), tick = FALSE, cex.axis = .9)
+    colors <- ifelse(values < limit, pal$amber, pal$teal)
+    graphics::rect(0, rows - .29, 1, rows + .29, col = "#E7EDED", border = NA)
+    graphics::rect(0, rows - .29, values, rows + .29, col = colors, border = NA)
+    abline(v = limit, lty = 2, col = "#374D50", lwd = 1.5)
+    text(-.035, rows, dr_plot_labels(labels)[ord], adj = 1, cex = .88)
+    text(1.03, rows, sprintf("%.1f%%", 100 * values), adj = 0, cex = .88)
+  }, height = max(3, length(rows) * .43 + 1), hint = hint)
 }
 
 #' 探索性因子分析。method 指提取算法，rotation 指旋转，score 指估分方法。
@@ -377,8 +424,10 @@ run_fa <- function(data, vars, id_col = NULL, input_type = "raw", n_obs = NULL,
                  共同部分 = dr_table(rot$common), 再生相关阵 = dr_table(reconstructed),
                  残差相关阵 = dr_table(residual), 描述统计 = d$desc)
   tables <- c(tables, scoring$tables, benchmark$tables, diagnostics$tables, parallel$tables)
-  plots <- c(list(碎石图 = dr_scree(sel),
-                  载荷热图 = fa_loading_plot(rot$pattern)), parallel$plots)
+  plots <- c(list(碎石图 = dr_scree(sel, target),
+                  载荷热图 = fa_loading_plot(L, rot$pattern, d$labels, rotation, cutoff)), parallel$plots)
+  if (valid) plots$各指标共同度 <- fa_common_plot(rot$h2, d$labels, h2_limit)
+  plots <- c(plots, dr_qq_plots(d))
 
   rotation_text <- switch(rotation, none = "不旋转", varimax = "作方差最大正交旋转", promax = "作 Promax 斜交旋转")
   extraction <- sprintf("用%s提取 %d 个公因子，%s", fa_method_names[[method]], k, rotation_text)

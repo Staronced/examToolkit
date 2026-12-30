@@ -3,7 +3,7 @@
 ## ======================================================================
 
 .toolkit_palette <- list(
-  bg    = "#FCF8F2",
+  bg    = "#FFFFFF",
   blue  = "#2B5B84",
   amber = "#C87A19",
   teal  = "#2E7D6B",
@@ -109,8 +109,9 @@ tidy_lm_coefs <- function(fit, vcov_mat = NULL) {
 }
 
 #' 保存绘图函数和建议宽高比，控制台与 Shiny 在各自的 R 设备上按需绘制。
-exam_plot <- function(draw, width = 8.4, height = 5.6) {
+exam_plot <- function(draw, width = 8.4, height = 5.6, hint = NULL) {
   attr(draw, "size") <- c(width, height)
+  attr(draw, "hint") <- hint
   draw
 }
 

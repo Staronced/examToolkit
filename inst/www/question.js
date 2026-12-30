@@ -203,7 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('exam:question', e => quote(e.detail));
   document.addEventListener('click', e => {
     if (e.target.closest('#ask-table')) {
-      quote('请解释这张统计表中的关键数字，并写出本题的结论。', document.getElementById('table_choice').value);
+      quote('请解释这张统计表中的关键数字，并写出本题的结论。', document.querySelector('#table_choice input:checked').value);
     }
     const thread = e.target.closest('.qa-choice');
     if (thread) Shiny.setInputValue('qa-choose', thread.dataset.thread, { priority: 'event' });

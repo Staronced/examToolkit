@@ -105,6 +105,46 @@ classify_logit <- function(x, y, train, positive, cutoff, factors) {
        tables = list(Logistic回归 = coef_table), fit = fit, positive = positive, stable = !unstable)
 }
 
+# 保留每条记录的预测概率作为横坐标。相近的点依次堆叠，避免抖动改变界值两侧的判定。
+.classify_probability_plot <- function(probability, truth, positive, cutoff, display) {
+  keep <- is.finite(probability)
+  probability <- probability[keep]
+  actual <- as.integer(truth[keep] == positive) + 1L
+  predicted <- as.integer(probability >= cutoff) + 1L
+  mistakes <- tabulate(actual[actual != predicted], 2L)
+  groups <- c(setdiff(names(display), positive), positive)
+  threshold <- as.character(cutoff)
+  hint <- sprintf("每个点代表一条记录，阳性预测概率达到 %s 就判为%s。上排红点是误报（%d 条），下排红点是漏判（%d 条）。",
+                  threshold, .space_before_label(display[positive]), mistakes[1], mistakes[2])
+
+  exam_plot(function() {
+    palette <- .toolkit_palette
+    graphics::par(mar = c(3.8, 1, 2.5, 1), mgp = c(2.2, .55, 0), bg = "white")
+    graphics::plot.new()
+    graphics::plot.window(xlim = c(-.023, 1.023), ylim = c(-.06, 2.2), xaxs = "i", yaxs = "i")
+    graphics::axis(1, at = seq(0, 1, .2), tick = FALSE)
+    graphics::title(main = "两组的预测概率分布 · 回代", xlab = "预测为阳性的概率")
+    labels <- .classification_labels(display[groups], .44, .96)
+    rows <- sprintf("实际%s · %s（n = %d）", c("阴性", "阳性"), labels, tabulate(actual, 2L))
+    graphics::text(0, c(1.83, .83), rows, adj = 0, font = 2, cex = .96)
+    graphics::text(1, c(1.83, .83), paste(c("误报", "漏判"), mistakes), adj = 1,
+                   col = palette$red, cex = .96)
+    graphics::segments(0, 0:1, 1, 0:1, col = grDevices::adjustcolor(palette$grey, .45))
+    graphics::segments(cutoff, c(0, 1), cutoff, c(.72, 1.72), col = palette$blue, lty = 2, lwd = 2)
+    caption <- paste("界值", threshold)
+    margin <- graphics::strwidth(caption) / 2
+    graphics::text(max(margin, min(1 - margin, cutoff)), 2.08, caption, col = palette$blue)
+    if (!length(probability)) return(invisible(NULL))
+
+    bins <- round(probability * 50)
+    stack <- stats::ave(probability, actual, bins, FUN = seq_along)
+    spacing <- min(.059, .68 / max(stack))
+    colour <- ifelse(actual == predicted, palette$teal, palette$red)
+    graphics::points(probability, 2 - actual + spacing * stack, pch = 16,
+                     cex = min(1, max(.45, 18 * spacing)), col = grDevices::adjustcolor(colour, .8))
+  }, height = 5.1, hint = hint)
+}
+
 #' 分组缺失且指标齐全的行仅用于预测。返回训练混淆矩阵、个案概率和方法明细。
 run_classify <- function(data, vars, id_col = NULL, group, method = "bayes", prior = "sample",
                          smooth = 0, positive = NULL, cutoff = .5, factors = NULL) {
@@ -171,8 +211,14 @@ run_classify <- function(data, vars, id_col = NULL, group, method = "bayes", pri
   }
   detail["回代效果"] <- paste0(detail["回代效果"], "回代法在训练集上考核，通常会低估新数据的错判率。")
   report <- paste(detail, collapse = "\n\n")
+  if (ncol(cm) > length(display)) colnames(cm)[ncol(cm)] <- "未决"
+  plots <- list(混淆矩阵 = .classification_matrix_plot(list(回代 = cm), display, name))
+  if (method == "logistic") {
+    plots$预测概率分布 <- .classify_probability_plot(ans$prob[train, 2L], y[train], ans$positive, cutoff, display)
+  }
   new_exam_res("classify", "分类资料与二项 Logistic 判别", mv_call_code("run_classify", args),
                c(list(回代混淆矩阵 = confusion, 个案判别 = cases), ans$tables),
+               plots = plots,
                report_text = report, meta = list(n = sum(train), k = nlevels(y), p = length(vars),
                                                 error = rate, validation_error = NA_real_, brief = brief,
                                                 stable = ans$stable, positive = ans$positive,

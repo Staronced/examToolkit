@@ -167,10 +167,49 @@
     }));
   }
 
+  // 筛选只改变目录，当前表和行选择保持原样。
+  function filterTables(value) {
+    const query = value.trim().toLowerCase();
+    const groups = all('#table_choice .table-group');
+    for (const group of groups) {
+      const wholeGroup = one('.table-category', group).textContent.includes(query);
+      const items = all('.table-link', group);
+      for (const item of items) {
+        const name = item.textContent + ' ' + one('input', item).value;
+        item.hidden = !wholeGroup && !name.toLowerCase().includes(query);
+      }
+      group.hidden = items.every(item => item.hidden);
+    }
+    one('#table_choice .table-empty').hidden = groups.some(group => !group.hidden);
+    one('#table_choice').scrollTop = 0;
+  }
+
+  function stepTable(delta) {
+    const items = all('#table_choice .table-link:not([hidden]) input');
+    if (!items.length) return;
+    const current = items.findIndex(input => input.checked);
+    const start = current < 0 && delta < 0 ? 0 : current;
+    const index = delta ? (start + delta + items.length) % items.length : 0;
+    items[index].click();
+    items[index].closest('label').scrollIntoView({block:'nearest'});
+  }
+
+  document.addEventListener('keydown', event => {
+    if (!event.target.matches('.table-filter') || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      stepTable(0);
+    }
+  });
+
   document.addEventListener('input', e => {
+    if (e.target.matches('.table-filter')) filterTables(e.target.value);
     if (e.target.matches('.answer-text')) e.target.closest('.reader').dataset.changed = 'true';
   });
   document.addEventListener('change', e => {
+    if (e.target.name === 'table_choice') {
+      one('.table-title strong').textContent = e.target.nextElementSibling.textContent;
+    }
     if (e.target.id === 'saved-choice') {
       showSaved();
       requestAnimationFrame(showPlace);
@@ -182,6 +221,17 @@
     }
   });
   document.addEventListener('click', e => {
+    if (e.target.closest('.result-top')) return showResult();
+    const jump = e.target.closest('[data-plot-target]');
+    if (jump) {
+      const target = document.getElementById(jump.dataset.plotTarget).closest('.card');
+      const top = target.getBoundingClientRect().top;
+      window.scrollBy(0, top - one('.main-header').offsetHeight - jump.parentElement.offsetHeight);
+      if (e.detail > 0) jump.blur();
+      return;
+    }
+    const stepper = e.target.closest('[data-table-step]');
+    if (stepper) return stepTable(Number(stepper.dataset.tableStep));
     const button = e.target.closest('[data-action]');
     const action = button?.dataset.action;
     if (action === 'remove') return removeSaved();

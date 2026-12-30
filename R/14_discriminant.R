@@ -1137,7 +1137,107 @@ da_args <- function(input) {
     graphics::points(feet, pch = 16, col = colour, cex = .45)
     graphics::points(x, col = colour, cex = .7)
     graphics::legend("topright", display, col = colours, pch = 1, bty = "n", horiz = TRUE)
-  })
+  }, hint = "空心点是原始观测，实心点是投影。沿典则轴看两组投影的重叠程度。")
+}
+
+# 按考核方式保留主规则的计数。各面板共用列顺序，未判和失败只在出现时显示。
+.da_confusion_plot <- function(details, method, display) {
+  main <- details[details$方法 == method, , drop = FALSE]
+  columns <- c(paste0("判为_", names(display)), if (any(main$未判 > 0)) "未判", if (any(main$失败 > 0)) "失败")
+  evaluation <- factor(main$考核, levels = unique(main$考核))
+  panels <- lapply(split(main, evaluation), function(rows) as.matrix(rows[columns]))
+  .classification_matrix_plot(panels, display, method)
+}
+
+# 横纵轴显示同一组短名。长标签保留编号，避免共同前缀掩盖组别差异。
+.classification_labels <- function(display, width, cex) {
+  labels <- gsub("[[:space:]]+", " ", unname(display))
+  long <- graphics::strwidth(labels, cex = cex) > width
+  for (i in which(long)) {
+    prefix <- paste0(i, "·")
+    value <- strtrim(labels[i], 60L)
+    while (nzchar(value) && graphics::strwidth(paste0(prefix, value, "…"), cex = cex) > width) {
+      value <- substr(value, 1L, nchar(value) - 1L)
+    }
+    labels[i] <- if (nzchar(value)) paste0(prefix, value, "…") else as.character(i)
+  }
+  labels
+}
+
+# 每行的比例以真实组总数为分母。标题的错判率与统计表一致，仅以成功归类的记录为分母。
+.draw_classification_matrix <- function(counts, display, evaluation) {
+  palette <- .toolkit_palette
+  k <- nrow(counts)
+  columns <- ncol(counts)
+  assigned <- sum(counts[, seq_len(k)])
+  wrong <- assigned - sum(diag(counts))
+  status <- if (assigned) sprintf("错判 %d/%d（%.2f%%）", wrong, assigned, 100 * wrong / assigned) else "均未归类"
+
+  graphics::plot.new()
+  graphics::plot.window(xlim = c(-1.15, columns), ylim = c(0, k + 1.2), xaxs = "i", yaxs = "i")
+  cell <- min(graphics::par("pin") / c(columns + 1.15, k + 1.2))
+  scale <- min(1, cell / .56)
+  labels <- .classification_labels(display, .94, .9 * scale)
+  headings <- c(labels, colnames(counts)[seq_len(columns) > k])
+  title <- paste(evaluation, status, sep = "   ·   ")
+  graphics::text((columns - 1.15) / 2, k + .85, title, font = 2,
+                 cex = min(1.15, (columns + 1) / graphics::strwidth(title, font = 2)))
+  graphics::text(-.58, k + .3, "实际＼判为", col = palette$grey, cex = .8 * scale)
+  graphics::text(seq_len(columns) - .5, k + .3, headings, cex = .9 * scale)
+  centres <- k - seq_len(k) + .5
+  totals <- rowSums(counts)
+  graphics::text(-.58, centres + .12, labels, cex = .9 * scale)
+  graphics::text(-.58, centres - .14, paste0("n = ", totals), cex = .8 * scale, col = palette$grey)
+
+  share <- counts / totals
+  colour <- ifelse(col(counts) > k, palette$grey,
+                   ifelse(row(counts) == col(counts), palette$teal, palette$red))
+  strength <- ifelse(counts > 0, .15 + .8 * share, .045)
+  fills <- grDevices::rgb(t(grDevices::col2rgb(colour)), alpha = 255 * strength, maxColorValue = 255)
+  ink <- ifelse(counts > 0, colour, palette$grey)
+  ink[strength > .23] <- "black"
+  ink[strength > .75] <- "white"
+  x <- col(counts) - .5
+  y <- k - row(counts) + .5
+  graphics::rect(x - .49, y - .49, x + .49, y + .49, col = fills, border = NA)
+  graphics::text(x, y + .12, counts, col = ink, font = 2, cex = 1.22 * scale)
+  percentages <- ifelse(is.finite(share), sprintf("%.1f%%", 100 * share), "—")
+  graphics::text(x, y - .15, percentages, col = ink, cex = .84 * scale)
+}
+
+# 有未归类记录时说明分母，其余情况以最后一项考核中数量最多的错判方向为例。
+.classification_matrix_hint <- function(panels, display, method) {
+  evaluation <- names(panels)[length(panels)]
+  counts <- panels[[evaluation]]
+  guide <- paste0("按行看", .space_before_label(method), "的结果，绿格表示判对，红格表示错判，百分比按各行总数计算。")
+  if (ncol(counts) > nrow(counts)) {
+    return(paste0(guide, "灰格是未归类的记录，计算错判率时不计入分母。"))
+  }
+  wrong <- counts
+  diag(wrong) <- 0
+  if (!any(wrong > 0)) return(paste0(guide, evaluation, "考核中，", sum(counts), " 条记录全部判对。"))
+  cell <- arrayInd(which.max(wrong), dim(wrong))
+  actual <- cell[1]
+  predicted <- cell[2]
+  example <- sprintf("%s时，%s的 %d 条记录中有 %d 条被判为%s。",
+                     evaluation, display[actual], sum(counts[actual, ]), counts[actual, predicted],
+                     .space_before_label(display[predicted]))
+  paste0(guide, example)
+}
+
+# 每个面板前 k 列按 display 的顺序对应判定组别，其余列为未归类原因。
+.classification_matrix_plot <- function(panels, display, method) {
+  k <- length(display)
+  columns <- ncol(panels[[1L]])
+  compare <- length(panels) > 1L
+  stack <- compare && columns > 3L
+  hint <- .classification_matrix_hint(panels, display, method)
+  exam_plot(function() {
+    layout <- if (stack) c(length(panels), 1L) else c(1L, length(panels))
+    graphics::par(mfrow = layout, mar = c(.6, .6, .3, .6), bg = "white")
+    for (label in names(panels)) .draw_classification_matrix(panels[[label]], display, label)
+  }, width = if (compare && !stack) 9.4 else 7.6,
+     height = if (stack) min(15, 3 + 1.25 * k) else max(3.8, min(9, 1.7 + .85 * k)), hint = hint)
 }
 
 .da_plots <- function(fit, pred, d, summary, display) {
@@ -1176,7 +1276,7 @@ da_args <- function(input) {
         if (length(unknown)) graphics::points(pred$z[unknown, 1], pred$z[unknown, 2], pch = 4, lwd = 2)
         graphics::legend("topright", legend = display, pch = 16, col = colours, bty = "n")
       }
-    })
+    }, hint = "菱形表示各组的重心。比较组间距离和各组内部得分的分散程度，判断哪些组更容易区分。")
   }
   if (any(is.finite(summary$错判率))) {
     plots$错判率比较 <- exam_plot(function() {
@@ -1193,7 +1293,7 @@ da_args <- function(input) {
       }
       graphics::legend("topright", unique(summary$考核), pch = c(16, 1)[seq_len(ncol(rates))],
                        col = c(.toolkit_palette$blue, .toolkit_palette$amber)[seq_len(ncol(rates))], bty = "n", horiz = TRUE)
-    })
+    }, hint = "同一种考核方式下，点越靠左，错判率越低。比较不同方法时也要看各自有多少条记录未能归类。")
   }
   plots
 }
@@ -1300,6 +1400,7 @@ run_da <- function(data, vars, id_col = NULL, group,
   }
   meta$brief <- .da_brief(fit, cfg, tables, main, cases, group %in% attr(data, "exam_derived"))
   plots <- .da_plots(fit, pred, d, rates, cfg$group_labels)
+  plots$混淆矩阵 <- .da_confusion_plot(evaluation$details, .da_labels(cfg$primary), cfg$group_labels)
   new_exam_res("da", paste("判别分析 ·", .da_labels(cfg$primary)), code, tables, plots,
                paste(notes, collapse = "\n\n"), meta, list(fit = fit, validation = check))
 }
